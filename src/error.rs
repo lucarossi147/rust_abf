@@ -186,6 +186,14 @@ mod tests {
             .to_string(),
             "got 1 output buffer(s) but the file has 2 channel(s)"
         );
+        assert_eq!(
+            AbfError::ChannelOutOfRange {
+                channel: 4,
+                channel_count: 2
+            }
+            .to_string(),
+            "channel index 4 out of range: file has 2 channel(s)"
+        );
     }
 
     #[test]

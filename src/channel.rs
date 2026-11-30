@@ -619,10 +619,10 @@ mod tests {
     }
 
     #[test]
-    fn f32_channel_get_raw_sweep_is_always_none() {
+    fn f32_channel_raw_sweep_is_unsupported() {
         let ch = make_f32_channel(vec![1.5, -2.25, 3.0, 4.0], 2);
-        assert_eq!(ch.raw_sweep(0), None);
-        assert_eq!(ch.raw_sweep(1), None);
+        assert!(matches!(ch.raw_sweep(0), Err(AbfError::Unsupported(_))));
+        assert!(matches!(ch.raw_sweep(1), Err(AbfError::Unsupported(_))));
     }
 
     #[test]
@@ -726,9 +726,12 @@ mod tests {
     }
 
     #[test]
-    fn raw_sweep_iter_returns_none_for_f32_channel() {
+    fn raw_sweep_iter_is_unsupported_for_f32_channel() {
         let ch = make_f32_channel(vec![1.5, -2.25], 1);
-        assert!(ch.raw_sweep_iter(0).is_none());
+        assert!(matches!(
+            ch.raw_sweep_iter(0),
+            Err(AbfError::Unsupported(_))
+        ));
     }
 
     #[test]
