@@ -24,6 +24,9 @@ mod storage;
 
 /// Which ABF format version a file was parsed as.
 ///
+/// The enum is `#[non_exhaustive]`: new variants may be added in minor
+/// releases, so `match`es on it need a wildcard arm.
+///
 /// # Examples
 ///
 /// ```
@@ -34,6 +37,7 @@ mod storage;
 /// assert!(matches!(abf.kind(), AbfKind::AbfV2));
 /// ```
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum AbfKind {
     /// A legacy ABF1 file. `Abf::from_file` does not currently parse ABF1
     /// files (it returns `Err(AbfError::UnsupportedVersion(_))` for them
@@ -178,46 +182,16 @@ impl Abf {
         time_points(sweep_len, f64::from(self.sampling_rate))
     }
 
-    /// Returns one time point (in seconds) per sample of a single sweep,
-    /// computed from the sampling rate; empty if there are no channels.
-    #[deprecated(
-        since = "0.7.0",
-        note = "use `Abf::time_iter`: `f32` timestamps collide after ~1 h at ≥ 4 kHz"
-    )]
-    #[must_use]
-    pub fn time_axis(&self) -> Vec<f32> {
-        self.time_iter().map(|t| t as f32).collect()
-    }
-
-    /// Deprecated alias for [`Abf::time_axis`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::time_iter` instead")]
-    pub fn get_time_axis(&self) -> Vec<f32> {
-        #[allow(deprecated)]
-        self.time_axis()
-    }
-
     /// The number of channels recorded in this file.
     #[must_use]
     pub fn channel_count(&self) -> usize {
         self.channels_count
     }
 
-    /// Deprecated alias for [`Abf::channel_count`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::channel_count` instead")]
-    pub fn get_channels_count(&self) -> u32 {
-        self.channel_count() as u32
-    }
-
     /// The number of sweeps recorded per channel.
     #[must_use]
     pub fn sweep_count(&self) -> usize {
         self.sweeps_count
-    }
-
-    /// Deprecated alias for [`Abf::sweep_count`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::sweep_count` instead")]
-    pub fn get_sweeps_count(&self) -> u32 {
-        self.sweep_count() as u32
     }
 
     /// Returns channel `channel`'s sweep number `sweep`, in physical units.
@@ -474,23 +448,10 @@ impl Abf {
         });
     }
 
-    /// Deprecated alias for [`Abf::sweep`], with the arguments swapped
-    /// (`(sweep, channel)` instead of `(channel, sweep)`).
-    #[deprecated(since = "0.5.0", note = "use `Abf::sweep` instead")]
-    pub fn get_sweep_in_channel(&self, sweep: u32, channel: u32) -> Option<Vec<f32>> {
-        self.sweep(channel as usize, sweep as usize).ok()
-    }
-
     /// Which ABF format version this file was parsed as.
     #[must_use]
     pub fn kind(&self) -> AbfKind {
         self.abf_kind
-    }
-
-    /// Deprecated alias for [`Abf::kind`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::kind` instead")]
-    pub fn get_file_signature(&self) -> AbfKind {
-        self.kind()
     }
 
     /// Returns the channel at `index`, or `None` if `index >= channel_count()`.
@@ -499,33 +460,15 @@ impl Abf {
         self.channels.get(index)
     }
 
-    /// Deprecated alias for [`Abf::channel`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::channel` instead")]
-    pub fn get_channel(&self, index: u32) -> Option<&Channel> {
-        self.channel(index as usize)
-    }
-
     /// Returns an iterator over every channel, in recording order.
     pub fn channels(&self) -> impl Iterator<Item = &Channel> {
         self.channels.iter()
-    }
-
-    /// Deprecated alias for [`Abf::channels`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::channels` instead")]
-    pub fn get_channels(&self) -> impl Iterator<Item = &Channel> {
-        self.channels()
     }
 
     /// The sampling rate, in Hz, shared by every channel in this file.
     #[must_use]
     pub fn sampling_rate(&self) -> f32 {
         self.sampling_rate
-    }
-
-    /// Deprecated alias for [`Abf::sampling_rate`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::sampling_rate` instead")]
-    pub fn get_sampling_rate(&self) -> f32 {
-        self.sampling_rate()
     }
 
     /// The filesystem path this `Abf` was opened from, or an empty path if
@@ -535,12 +478,6 @@ impl Abf {
         &self.path
     }
 
-    /// Deprecated alias for [`Abf::path`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::path` instead")]
-    pub fn get_path(&self) -> &Path {
-        self.path()
-    }
-
     /// The duration, in seconds, of one sweep, or `None` if there are no
     /// channels.
     #[must_use]
@@ -548,12 +485,6 @@ impl Abf {
         let data_sec_per_point = 1.0 / self.sampling_rate;
         self.channel(0)
             .map(|ch| ch.sweep_len() as f32 * data_sec_per_point)
-    }
-
-    /// Deprecated alias for [`Abf::time_duration`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::time_duration` instead")]
-    pub fn get_time_duration(&self) -> Option<f32> {
-        self.time_duration()
     }
 }
 
