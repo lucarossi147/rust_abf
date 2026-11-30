@@ -22,7 +22,7 @@ fn public_api_surface_compiles_and_behaves() {
     let sweep_count: usize = abf.sweep_count();
     let _sampling_rate: f32 = abf.sampling_rate();
     let _path: &Path = abf.path();
-    let _time_axis: Vec<f32> = abf.time_axis();
+    let _time_iter: Vec<f64> = abf.time_iter().collect();
     let _time_duration: Option<f32> = abf.time_duration();
 
     for channel_index in 0..channel_count {
