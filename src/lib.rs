@@ -563,6 +563,22 @@ mod tests {
     }
 
     #[test]
+    fn time_points_are_exact_and_strictly_increasing_for_an_hour_at_20_khz() {
+        // Issue [24]: as `f32`, timestamps near 3600 s are 2^-12 s apart, coarser
+        // than the 50 µs sample period, so neighbouring samples collided.
+        let rate = 20_000.0;
+        let len = 3600 * 20_000;
+        let times = time_points(len, rate);
+        assert_eq!(times.len(), len);
+        let mut prev = f64::NEG_INFINITY;
+        for (n, t) in times.enumerate() {
+            assert_eq!(t, n as f64 * (1.0 / rate), "index {n}");
+            assert!(t > prev, "index {n}: {t} <= {prev}");
+            prev = t;
+        }
+    }
+
+    #[test]
     fn get_time_axis_is_empty_when_there_are_no_channels() {
         let abf = abf_with_channels(Vec::new());
         assert!(abf.time_axis().is_empty());

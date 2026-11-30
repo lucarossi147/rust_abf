@@ -172,19 +172,19 @@ fn golden_abf1_05210017() {
 }
 
 #[test]
-fn golden_time_axis_matches_pyabf_for_multi_sweep_file() {
+fn golden_time_iter_matches_pyabf_for_multi_sweep_file() {
     let abf = Abf::from_file(Path::new("tests/test_abf/14o08011_ic_pair.abf")).unwrap();
     let golden = load_golden("14o08011_ic_pair");
-    let time_axis = abf.time_axis();
+    let time_axis: Vec<f64> = abf.time_iter().collect();
     assert_eq!(time_axis.len(), golden.sweep_point_count);
 
     let expected_first32 = &golden.channels[0].sweeps[0].sweep_x.first32;
     for (actual, expected) in time_axis.iter().take(32).zip(expected_first32) {
-        assert!(approx_eq(*actual, *expected));
+        assert_eq!(actual, expected);
     }
     let expected_last32 = &golden.channels[0].sweeps[0].sweep_x.last32;
     for (actual, expected) in time_axis.iter().rev().take(32).rev().zip(expected_last32) {
-        assert!(approx_eq(*actual, *expected));
+        assert_eq!(actual, expected);
     }
 }
 
