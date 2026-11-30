@@ -171,22 +171,28 @@ impl Abf {
         }
     }
 
+    /// Yields the time (in seconds) of each sample of a single sweep, computed
+    /// from the sampling rate without allocating; empty if there are no channels.
+    pub fn time_iter(&self) -> impl ExactSizeIterator<Item = f64> + '_ {
+        let sweep_len = self.channels.first().map_or(0, Channel::sweep_len);
+        time_points(sweep_len, f64::from(self.sampling_rate))
+    }
+
     /// Returns one time point (in seconds) per sample of a single sweep,
     /// computed from the sampling rate; empty if there are no channels.
+    #[deprecated(
+        since = "0.7.0",
+        note = "use `Abf::time_iter`: `f32` timestamps collide after ~1 h at ≥ 4 kHz"
+    )]
     #[must_use]
     pub fn time_axis(&self) -> Vec<f32> {
-        let Some(sweep_len) = self.channels.first().map(Channel::sweep_len) else {
-            return Vec::new();
-        };
-        let data_sec_per_point = 1.0_f64 / self.sampling_rate as f64;
-        (0..sweep_len)
-            .map(|n| (n as f64 * data_sec_per_point) as f32)
-            .collect()
+        self.time_iter().map(|t| t as f32).collect()
     }
 
     /// Deprecated alias for [`Abf::time_axis`].
-    #[deprecated(since = "0.5.0", note = "use `Abf::time_axis` instead")]
+    #[deprecated(since = "0.5.0", note = "use `Abf::time_iter` instead")]
     pub fn get_time_axis(&self) -> Vec<f32> {
+        #[allow(deprecated)]
         self.time_axis()
     }
 
@@ -539,6 +545,14 @@ impl Abf {
     }
 }
 
+/// `n * (1 / rate)` for `n` in `0..len`, bit-identical to pyABF's
+/// `np.arange(len(self.sweepY)) * self.dataSecPerPoint` (`pyabf/abf.py:659`).
+/// Each value is computed from `n`, not accumulated, so errors don't build up.
+fn time_points(len: usize, rate: f64) -> impl ExactSizeIterator<Item = f64> {
+    let sec_per_point = 1.0 / rate;
+    (0..len).map(move |n| n as f64 * sec_per_point)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
@@ -563,16 +577,32 @@ mod tests {
     }
 
     #[test]
-    fn get_time_axis_is_empty_when_there_are_no_channels() {
-        let abf = abf_with_channels(Vec::new());
-        assert!(abf.time_axis().is_empty());
+    fn time_points_are_exact_and_strictly_increasing_for_an_hour_at_20_khz() {
+        // Issue [24]: as `f32`, timestamps near 3600 s are 2^-12 s apart, coarser
+        // than the 50 µs sample period, so neighbouring samples collided.
+        let rate = 20_000.0;
+        let len = 3600 * 20_000;
+        let times = time_points(len, rate);
+        assert_eq!(times.len(), len);
+        let mut prev = f64::NEG_INFINITY;
+        for (n, t) in times.enumerate() {
+            assert_eq!(t, n as f64 * (1.0 / rate), "index {n}");
+            assert!(t > prev, "index {n}: {t} <= {prev}");
+            prev = t;
+        }
     }
 
     #[test]
-    fn get_time_axis_uses_sweep_len_from_first_available_channel() {
+    fn time_iter_is_empty_when_there_are_no_channels() {
+        let abf = abf_with_channels(Vec::new());
+        assert_eq!(abf.time_iter().len(), 0);
+    }
+
+    #[test]
+    fn time_iter_uses_sweep_len_from_first_available_channel() {
         let (_file, channel) = channel::test_support::i16_channel(&[1, 2, 3], 1);
         let abf = abf_with_channels(vec![channel]);
-        assert_eq!(abf.time_axis().len(), 3);
+        assert_eq!(abf.time_iter().len(), 3);
     }
 
     #[test]

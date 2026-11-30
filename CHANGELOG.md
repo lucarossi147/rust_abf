@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Added: `Abf::time_iter`, a non-allocating `f64` iterator over the time (s) of each
+  sample of a sweep, bit-identical to pyABF's `sweepX` (issue [24]).
+- Deprecated: `Abf::time_axis`. Its `f32` values give neighbouring samples the same
+  timestamp after ~1 h at ≥ 4 kHz, and it allocates one float per sample; use `time_iter`.
 - Changed: `Abf::from_file` reads sample data with positional file reads instead of a
   memory map (issue [21]). The crate is now `#![forbid(unsafe_code)]` and `memmap2` is
   gone, so there are no runtime dependencies by default. Modifying or truncating a file

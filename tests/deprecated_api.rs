@@ -140,3 +140,10 @@ fn get_sweep_len_matches_sweep_len() {
     let channel = abf.channel(0).unwrap();
     assert_eq!(channel.get_sweep_len(), channel.sweep_len());
 }
+
+#[test]
+fn time_axis_matches_time_iter_as_f32() {
+    let abf = Abf::from_file(Path::new(FIXTURE)).unwrap();
+    let expected: Vec<f32> = abf.time_iter().map(|t| t as f32).collect();
+    assert_eq!(abf.time_axis(), expected);
+}

@@ -96,6 +96,21 @@ fn read_sweep_all_channels_into_does_not_allocate_after_the_buffers_are_reused()
     }
 }
 
+/// Issue [24]: `Abf::time_iter` computes timestamps on the fly instead of
+/// collecting one float per sample.
+#[test]
+fn time_iter_does_not_allocate() {
+    for fixture in FIXTURES {
+        let abf = Abf::from_file(Path::new(fixture)).unwrap();
+        let (last, peak_bytes) = peak_bytes_during(&ALLOCATOR, || abf.time_iter().last());
+        assert!(last.is_some(), "{fixture}: time_iter is empty");
+        assert_eq!(
+            peak_bytes, 0,
+            "{fixture}: time_iter peak bytes = {peak_bytes}, expected 0"
+        );
+    }
+}
+
 #[test]
 fn prints_peak_bytes_per_fixture() {
     for fixture in FIXTURES {

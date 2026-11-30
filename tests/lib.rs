@@ -130,17 +130,17 @@ mod tests {
     }
 
     #[test]
-    fn test_time_axis() {
+    fn test_time_iter() {
         let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
-        let time_axis = abf.time_axis();
+        let time_axis: Vec<f64> = abf.time_iter().collect();
         assert!(!time_axis.is_empty());
         assert_eq!(time_axis[0], 0.0);
-        let expected_step = 1.0 / abf.sampling_rate();
-        assert!((time_axis[1] - expected_step).abs() < f32::EPSILON);
+        let expected_step = 1.0 / f64::from(abf.sampling_rate());
+        assert!((time_axis[1] - expected_step).abs() < f64::EPSILON);
     }
 
     #[test]
-    fn test_time_axis_len_matches_sweep_len_for_every_fixture() {
+    fn test_time_iter_len_matches_sweep_len_for_every_fixture() {
         for path in [
             "tests/test_abf/14o08011_ic_pair.abf",
             "tests/test_abf/18425108.abf",
@@ -148,27 +148,27 @@ mod tests {
             let abf = Abf::from_file(Path::new(path)).unwrap();
             let expected_len = abf.channel(0).unwrap().sweep_len();
             assert_eq!(
-                abf.time_axis().len(),
+                abf.time_iter().len(),
                 expected_len,
-                "get_time_axis() length mismatch for {path}"
+                "time_iter() length mismatch for {path}"
             );
         }
     }
 
     #[test]
-    fn test_time_axis_values_for_multi_sweep_file() {
-        // 14o08011_ic_pair.abf has 3 sweeps of 600_000 points each; get_time_axis()
+    fn test_time_iter_values_for_multi_sweep_file() {
+        // 14o08011_ic_pair.abf has 3 sweeps of 600_000 points each; time_iter()
         // must return one time point per sample of a single sweep, not divide by
         // sweeps_count a second time.
         let abf = Abf::from_file(Path::new("tests/test_abf/14o08011_ic_pair.abf")).unwrap();
         let sampling_rate = abf.sampling_rate() as f64;
-        let time_axis = abf.time_axis();
+        let time_axis: Vec<f64> = abf.time_iter().collect();
         assert_eq!(time_axis.len(), 600_000);
         let last = time_axis.len() - 1;
         for k in [0usize, 1, last] {
-            let expected = (k as f64 / sampling_rate) as f32;
+            let expected = k as f64 / sampling_rate;
             assert!(
-                (time_axis[k] - expected).abs() < 1e-4,
+                (time_axis[k] - expected).abs() < 1e-12,
                 "index {k}: got {}, expected {expected}",
                 time_axis[k]
             );

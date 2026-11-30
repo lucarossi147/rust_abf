@@ -71,9 +71,9 @@ fn assert_abf_eq(from_file: &Abf, from_bytes: &Abf, context: &str) {
         "{context}: sampling_rate"
     );
     assert_eq!(
-        from_file.time_axis(),
-        from_bytes.time_axis(),
-        "{context}: time_axis"
+        from_file.time_iter().collect::<Vec<_>>(),
+        from_bytes.time_iter().collect::<Vec<_>>(),
+        "{context}: time_iter"
     );
     assert_eq!(from_bytes.path(), Path::new(""), "{context}: path");
 
