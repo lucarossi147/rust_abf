@@ -4,8 +4,11 @@
 //! a compile failure here even if no other test happens to touch it.
 #![forbid(unsafe_code)]
 #![deny(deprecated)]
+// Issue [25a]: `AbfKind`/`FileKind` are `#[non_exhaustive]`, so the wildcard arms
+// below are required; on an exhaustive enum they would be unreachable.
+#![deny(unreachable_patterns)]
 
-use rust_abf::{Abf, AbfError, AbfKind};
+use rust_abf::{Abf, AbfError, AbfKind, FileKind};
 use std::path::Path;
 
 const FIXTURE: &str = "tests/test_abf/18425108.abf";
@@ -16,6 +19,7 @@ fn public_api_surface_compiles_and_behaves() {
 
     match abf.kind() {
         AbfKind::AbfV1 | AbfKind::AbfV2 => {}
+        _ => {}
     }
 
     let channel_count: usize = abf.channel_count();
@@ -33,7 +37,10 @@ fn public_api_surface_compiles_and_behaves() {
         let _label: Option<&str> = channel.label();
         let _gain: f32 = channel.gain();
         let _offset: f32 = channel.offset();
-        let _file_kind = channel.file_kind();
+        match channel.file_kind() {
+            FileKind::I16 | FileKind::F32 => {}
+            _ => {}
+        }
         let sweep_len: usize = channel.sweep_len();
 
         for sweep_index in 0..sweep_count {

@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Breaking:** removed every deprecated alias (issue [25a]). Replace:
+  - `Abf`: `get_channels_count()` → `channel_count()`, `get_sweeps_count()` →
+    `sweep_count()`, `get_sweep_in_channel(sweep, channel)` → `sweep(channel, sweep)`,
+    `get_file_signature()` → `kind()`, `get_channel(i)` → `channel(i)`, `get_channels()` →
+    `channels()`, `get_sampling_rate()` → `sampling_rate()`, `get_path()` → `path()`,
+    `get_time_duration()` → `time_duration()`.
+  - `Abf::time_axis()` / `get_time_axis()` → `time_iter()`, which yields `f64`: `f32`
+    timestamps give neighbouring samples the same value after ~1 h at ≥ 4 kHz, and
+    `time_axis` allocated one float per sample.
+  - `Channel`: `get_uom()` / `get_label()` → `uom()` / `label()` (`Option` instead of a
+    `"nan"` fallback), `get_gain()` → `gain()`, `get_offset()` → `offset()`,
+    `get_file_kind()` → `file_kind()`, `get_raw_sweep(s)` → `raw_sweep(s)`, `get_sweep(s)`
+    → `sweep(s)`, `get_sweeps()` → `sweeps()`, `get_sweep_len()` → `sweep_len()`. Index
+    arguments are `usize` instead of `u32`, and the reads return `Result` (see below).
+- **Breaking:** `AbfKind` and `FileKind` are `#[non_exhaustive]`: `match`es on them need a
+  wildcard arm.
 - **Breaking:** every sample-reading method returns `Result<_, AbfError>` instead of
   `Option` (issue [25]). Migrate with `?`, or with `.ok()` if you want the old `Option`:
   - `Abf::sweep(channel, sweep) -> Result<Vec<f32>, AbfError>`: `Err(ChannelOutOfRange)`
@@ -18,12 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `Channel::raw_sweep_iter(sweep) -> Result<impl ExactSizeIterator<Item = i16>, AbfError>`.
   - `Channel::sweeps()` yields `Result<Vec<f32>, AbfError>`; replace `.flatten()` with
     `.collect::<Result<Vec<_>, _>>()?`.
-  - The deprecated `get_*` aliases still return `Option` (they are removed in [25a]).
 - Added: `AbfError::ChannelOutOfRange { channel, channel_count }`.
 - Added: `Abf::time_iter`, a non-allocating `f64` iterator over the time (s) of each
   sample of a sweep, bit-identical to pyABF's `sweepX` (issue [24]).
-- Deprecated: `Abf::time_axis`. Its `f32` values give neighbouring samples the same
-  timestamp after ~1 h at ≥ 4 kHz, and it allocates one float per sample; use `time_iter`.
 - Changed: `Abf::from_file` reads sample data with positional file reads instead of a
   memory map (issue [21]). The crate is now `#![forbid(unsafe_code)]` and `memmap2` is
   gone, so there are no runtime dependencies by default. Modifying or truncating a file

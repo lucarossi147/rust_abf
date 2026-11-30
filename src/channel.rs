@@ -9,6 +9,9 @@ use std::sync::Arc;
 /// The on-disk sample representation of a channel, mirroring ABF2's `nDataFormat`
 /// header field (`0` => int16, anything else => float32).
 ///
+/// The enum is `#[non_exhaustive]`: new variants may be added in minor
+/// releases, so `match`es on it need a wildcard arm.
+///
 /// # Examples
 ///
 /// ```
@@ -20,9 +23,11 @@ use std::sync::Arc;
 /// match channel.file_kind() {
 ///     FileKind::I16 => assert!(channel.raw_sweep(0).is_ok()),
 ///     FileKind::F32 => assert!(channel.raw_sweep(0).is_err()),
+///     _ => {}
 /// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FileKind {
     /// Samples are stored as `i16`, scaled by `gain`/`offset` to produce
     /// physical units (see [`Channel::sweep`]).
@@ -146,25 +151,11 @@ impl Channel {
         self.uom.as_deref()
     }
 
-    /// Deprecated alias for [`Channel::uom`], falling back to `"nan"`
-    /// instead of `None` when there is no unit of measurement.
-    #[deprecated(since = "0.5.0", note = "use `Channel::uom` instead")]
-    pub fn get_uom(&self) -> &str {
-        self.uom().unwrap_or("nan")
-    }
-
     /// The channel's label (e.g. `"IN 0"`), or `None` if the ABF file's
     /// string table has no entry for it.
     #[must_use]
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
-    }
-
-    /// Deprecated alias for [`Channel::label`], falling back to `"nan"`
-    /// instead of `None` when there is no label.
-    #[deprecated(since = "0.5.0", note = "use `Channel::label` instead")]
-    pub fn get_label(&self) -> &str {
-        self.label().unwrap_or("nan")
     }
 
     /// The multiplier applied to raw [`FileKind::I16`] samples to produce
@@ -175,12 +166,6 @@ impl Channel {
         self.gain
     }
 
-    /// Deprecated alias for [`Channel::gain`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::gain` instead")]
-    pub fn get_gain(&self) -> f32 {
-        self.gain()
-    }
-
     /// The value added to raw [`FileKind::I16`] samples, after scaling by
     /// [`Channel::gain`], to produce physical units. Unused for
     /// [`FileKind::F32`] channels.
@@ -189,22 +174,10 @@ impl Channel {
         self.offset
     }
 
-    /// Deprecated alias for [`Channel::offset`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::offset` instead")]
-    pub fn get_offset(&self) -> f32 {
-        self.offset()
-    }
-
     /// The on-disk sample representation of this channel.
     #[must_use]
     pub fn file_kind(&self) -> FileKind {
         self.file_kind
-    }
-
-    /// Deprecated alias for [`Channel::file_kind`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::file_kind` instead")]
-    pub fn get_file_kind(&self) -> FileKind {
-        self.file_kind()
     }
 
     /// Distance in bytes between two consecutive samples of this channel.
@@ -345,12 +318,6 @@ impl Channel {
         Ok(out)
     }
 
-    /// Deprecated alias for [`Channel::raw_sweep`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::raw_sweep` instead")]
-    pub fn get_raw_sweep(&self, sweep: u32) -> Option<Vec<i16>> {
-        self.raw_sweep(sweep as usize).ok()
-    }
-
     /// Returns the sweep in physical units.
     ///
     /// Int16 data is scaled by `gain`/`offset`; float32 data is returned as
@@ -364,12 +331,6 @@ impl Channel {
         let mut out = vec![0.0f32; self.sweep_len];
         self.decode_sweep_unchecked(sweep, &mut out, true);
         Ok(out)
-    }
-
-    /// Deprecated alias for [`Channel::sweep`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::sweep` instead")]
-    pub fn get_sweep(&self, sweep: u32) -> Option<Vec<f32>> {
-        self.sweep(sweep as usize).ok()
     }
 
     /// Decodes a sweep's samples in physical units directly into `out`,
@@ -466,22 +427,10 @@ impl Channel {
         (0..self.sweeps_count).map(|s| self.sweep(s))
     }
 
-    /// Deprecated alias for [`Channel::sweeps`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::sweeps` instead")]
-    pub fn get_sweeps(&self) -> impl Iterator<Item = Option<Vec<f32>>> + '_ {
-        self.sweeps().map(Result::ok)
-    }
-
     /// The number of samples in one sweep of this channel.
     #[must_use]
     pub fn sweep_len(&self) -> usize {
         self.sweep_len
-    }
-
-    /// Deprecated alias for [`Channel::sweep_len`].
-    #[deprecated(since = "0.5.0", note = "use `Channel::sweep_len` instead")]
-    pub fn get_sweep_len(&self) -> usize {
-        self.sweep_len()
     }
 }
 
