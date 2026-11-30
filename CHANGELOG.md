@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   file's size (1.9 GB recording: 1904 MB → 4.4 MB). Random sweep reads are faster; reads
   of small files already in the page cache are slower (see `BENCHMARKS.md`), and
   `Abf::from_bytes` is the fast path for those. `sweep_iter`/`raw_sweep_iter` now
-  allocate one 64 KiB buffer when created. Building needs a unix or windows target.
+  allocate one 64 KiB buffer when created. On targets other than unix and windows (e.g.
+  WebAssembly), `from_file` returns `AbfError::Io` (`Unsupported`); `from_bytes` works there.
 - CI: `clippy`, `test` and `coverage` now run for both default features and `--all-features`
   (so the `parallel` feature is built, tested and covered); added `golden`, `msrv`
   (`cargo +1.66 check --lib`, with and without `parallel`), `package` (no `.abf`, < 100 KB),

@@ -3,11 +3,6 @@ use std::fs::File;
 use std::io;
 use std::sync::Arc;
 
-#[cfg(not(any(unix, windows)))]
-compile_error!(
-    "rust_abf: from_file needs positional file reads (unix or windows); use Abf::from_bytes"
-);
-
 /// Largest chunk [`Storage::for_each_chunk`] hands out: the size of the
 /// stack buffer file reads go through, so reading never allocates.
 pub(crate) const CHUNK_BYTES: usize = 256 * 1024;
@@ -123,7 +118,8 @@ fn section_range(block: &[u8], map: usize) -> Option<(u64, u64)> {
 }
 
 /// Fills `buf` from `file` at `offset`; the only place that touches
-/// platform file APIs.
+/// platform file APIs. Other targets (e.g. WebAssembly) have no positional
+/// reads, so `from_file` fails there with `Unsupported`; `from_bytes` works.
 fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::FileExt;
@@ -133,6 +129,11 @@ fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
     let read = |b: &mut [u8], at| file.read_at(b, at);
     #[cfg(windows)]
     let read = |b: &mut [u8], at| file.seek_read(b, at);
+    #[cfg(not(any(unix, windows)))]
+    let read = |_: &mut [u8], _: u64| -> io::Result<usize> {
+        let _ = file;
+        Err(io::ErrorKind::Unsupported.into())
+    };
     read_exact_at_with(read, buf, offset)
 }
 
