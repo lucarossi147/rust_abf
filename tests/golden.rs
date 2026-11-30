@@ -103,8 +103,8 @@ fn check_against_golden(abf_path: &str, golden_stem: &str) {
         for golden_sweep in &golden_channel.sweeps {
             let sweep_y = abf
                 .sweep(ch_idx, golden_sweep.sweep as usize)
-                .unwrap_or_else(|| {
-                    panic!("missing sweep {} in channel {ch_idx}", golden_sweep.sweep)
+                .unwrap_or_else(|e| {
+                    panic!("sweep {} in channel {ch_idx}: {e}", golden_sweep.sweep)
                 });
             assert_eq!(sweep_y.len(), golden.sweep_point_count);
 

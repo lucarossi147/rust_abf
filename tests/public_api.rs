@@ -37,30 +37,33 @@ fn public_api_surface_compiles_and_behaves() {
         let sweep_len: usize = channel.sweep_len();
 
         for sweep_index in 0..sweep_count {
-            let scaled: Option<Vec<f32>> = channel.sweep(sweep_index);
-            assert_eq!(scaled.as_ref().map(Vec::len), Some(sweep_len));
-            let _raw: Option<Vec<i16>> = channel.raw_sweep(sweep_index);
+            let scaled: Result<Vec<f32>, AbfError> = channel.sweep(sweep_index);
+            let scaled = scaled.expect("in range");
+            assert_eq!(scaled.len(), sweep_len);
+            let _raw: Result<Vec<i16>, AbfError> = channel.raw_sweep(sweep_index);
 
             let mut buf = vec![0.0f32; sweep_len];
             channel
                 .read_sweep_into(sweep_index, &mut buf)
                 .expect("valid sweep index and buffer length");
 
-            if let Some(iter) = channel.sweep_iter(sweep_index) {
-                assert_eq!(iter.len(), sweep_len);
-            }
-            let _raw_iter = channel.raw_sweep_iter(sweep_index);
+            let iter = channel.sweep_iter(sweep_index).expect("in range");
+            assert_eq!(iter.len(), sweep_len);
+            let raw_iter = channel.raw_sweep_iter(sweep_index).expect("in range");
+            assert_eq!(raw_iter.len(), sweep_len);
 
-            assert_eq!(abf.sweep(channel_index, sweep_index), scaled);
+            let via_abf: Result<Vec<f32>, AbfError> = abf.sweep(channel_index, sweep_index);
+            assert_eq!(via_abf.expect("in range"), scaled);
         }
 
-        let _: Vec<Option<Vec<f32>>> = channel.sweeps().collect();
+        let _: Vec<Result<Vec<f32>, AbfError>> = channel.sweeps().collect();
     }
 
     let _: Vec<_> = abf.channels().collect();
 
     for sweep_index in 0..abf.sweep_count() {
-        let all: Vec<Vec<f32>> = abf.sweep_all_channels(sweep_index).expect("in range");
+        let all: Result<Vec<Vec<f32>>, AbfError> = abf.sweep_all_channels(sweep_index);
+        let all = all.expect("in range");
         let mut buffers: Vec<Vec<f32>> = abf.channels().map(|c| vec![0.0; c.sweep_len()]).collect();
         abf.read_sweep_all_channels_into(sweep_index, &mut buffers)
             .expect("valid buffers");
@@ -79,9 +82,46 @@ fn public_api_surface_compiles_and_behaves() {
         | AbfError::Unsupported(_)
         | AbfError::SweepOutOfRange { .. }
         | AbfError::BufferLengthMismatch { .. }
-        | AbfError::ChannelCountMismatch { .. } => {}
+        | AbfError::ChannelCountMismatch { .. }
+        | AbfError::ChannelOutOfRange { .. } => {}
         // `AbfError` is `#[non_exhaustive]`: downstream matches need a
         // wildcard so new variants aren't a breaking change.
         _ => {}
     }
+}
+
+/// Issue [25]: every sample-reading API reports an out-of-range index as an
+/// `AbfError` instead of `None`.
+#[test]
+fn out_of_range_reads_return_errors() {
+    let abf = Abf::from_file(Path::new(FIXTURE)).expect("open fixture");
+    let sweeps = abf.sweep_count();
+    let channels = abf.channel_count();
+    let channel = abf.channel(0).expect("channel 0");
+
+    let is_sweep_err = |e: AbfError| {
+        assert!(
+            matches!(e, AbfError::SweepOutOfRange { sweep, sweeps_count }
+                if sweep == sweeps && sweeps_count == sweeps),
+            "{e:?}"
+        );
+    };
+    is_sweep_err(channel.sweep(sweeps).unwrap_err());
+    is_sweep_err(channel.raw_sweep(sweeps).unwrap_err());
+    is_sweep_err(channel.sweep_iter(sweeps).err().expect("sweep_iter error"));
+    is_sweep_err(
+        channel
+            .raw_sweep_iter(sweeps)
+            .err()
+            .expect("raw_sweep_iter error"),
+    );
+    is_sweep_err(abf.sweep(0, sweeps).unwrap_err());
+    is_sweep_err(abf.sweep_all_channels(sweeps).unwrap_err());
+
+    let err = abf.sweep(channels, 0).unwrap_err();
+    assert!(
+        matches!(err, AbfError::ChannelOutOfRange { channel, channel_count }
+            if channel == channels && channel_count == channels),
+        "{err:?}"
+    );
 }

@@ -97,8 +97,8 @@ fn assert_abf_eq(from_file: &Abf, from_bytes: &Abf, context: &str) {
 
         for sweep in 0..from_file.sweep_count() {
             assert_eq!(
-                from_file.sweep(ch, sweep),
-                from_bytes.sweep(ch, sweep),
+                from_file.sweep(ch, sweep).unwrap(),
+                from_bytes.sweep(ch, sweep).unwrap(),
                 "{context}: channel {ch} sweep {sweep}"
             );
         }

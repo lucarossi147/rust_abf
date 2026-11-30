@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
 /// let channel = abf.channel(0).unwrap();
 /// match channel.file_kind() {
-///     FileKind::I16 => assert!(channel.raw_sweep(0).is_some()),
-///     FileKind::F32 => assert!(channel.raw_sweep(0).is_none()),
+///     FileKind::I16 => assert!(channel.raw_sweep(0).is_ok()),
+///     FileKind::F32 => assert!(channel.raw_sweep(0).is_err()),
 /// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,46 +303,73 @@ impl Channel {
         self.decode_scaled(self.sweep_len.saturating_mul(sweep), out, allow_par);
     }
 
+    /// `Err(SweepOutOfRange)` unless `sweep` is a valid sweep index.
+    fn check_sweep(&self, sweep: usize) -> Result<(), AbfError> {
+        if sweep < self.sweeps_count {
+            Ok(())
+        } else {
+            Err(AbfError::SweepOutOfRange {
+                sweep,
+                sweeps_count: self.sweeps_count,
+            })
+        }
+    }
+
+    /// Like [`Channel::check_sweep`], and also `Err(Unsupported)` for a
+    /// float32 channel, which has no int16 samples.
+    fn check_raw_sweep(&self, sweep: usize) -> Result<(), AbfError> {
+        self.check_sweep(sweep)?;
+        if self.file_kind == FileKind::I16 {
+            Ok(())
+        } else {
+            Err(AbfError::Unsupported(
+                "raw int16 samples of a float32 channel".to_string(),
+            ))
+        }
+    }
+
     /// Returns the raw, unscaled int16 samples for a sweep.
     ///
     /// Only meaningful for [`FileKind::I16`] channels. Float32 channels are
-    /// already stored in physical units (see [`Channel::sweep`]), so
-    /// there is no int16 representation to hand back and this always
-    /// returns `None` for them.
-    #[must_use]
-    pub fn raw_sweep(&self, sweep: usize) -> Option<Vec<i16>> {
-        if sweep >= self.sweeps_count || self.file_kind != FileKind::I16 {
-            return None;
-        }
+    /// already stored in physical units (see [`Channel::sweep`]), so there
+    /// is no int16 representation to hand back.
+    ///
+    /// # Errors
+    ///
+    /// - [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    /// - [`AbfError::Unsupported`]: the channel is [`FileKind::F32`].
+    pub fn raw_sweep(&self, sweep: usize) -> Result<Vec<i16>, AbfError> {
+        self.check_raw_sweep(sweep)?;
         let mut out = vec![0i16; self.sweep_len];
         self.decode_into(self.sweep_len.saturating_mul(sweep), &mut out, true, le_i16);
-        Some(out)
+        Ok(out)
     }
 
     /// Deprecated alias for [`Channel::raw_sweep`].
     #[deprecated(since = "0.5.0", note = "use `Channel::raw_sweep` instead")]
     pub fn get_raw_sweep(&self, sweep: u32) -> Option<Vec<i16>> {
-        self.raw_sweep(sweep as usize)
+        self.raw_sweep(sweep as usize).ok()
     }
 
     /// Returns the sweep in physical units.
     ///
     /// Int16 data is scaled by `gain`/`offset`; float32 data is returned as
     /// stored, since pyABF does not apply gain/offset scaling to it either.
-    #[must_use]
-    pub fn sweep(&self, sweep: usize) -> Option<Vec<f32>> {
-        if sweep >= self.sweeps_count {
-            return None;
-        }
+    ///
+    /// # Errors
+    ///
+    /// [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    pub fn sweep(&self, sweep: usize) -> Result<Vec<f32>, AbfError> {
+        self.check_sweep(sweep)?;
         let mut out = vec![0.0f32; self.sweep_len];
         self.decode_sweep_unchecked(sweep, &mut out, true);
-        Some(out)
+        Ok(out)
     }
 
     /// Deprecated alias for [`Channel::sweep`].
     #[deprecated(since = "0.5.0", note = "use `Channel::sweep` instead")]
     pub fn get_sweep(&self, sweep: u32) -> Option<Vec<f32>> {
-        self.sweep(sweep as usize)
+        self.sweep(sweep as usize).ok()
     }
 
     /// Decodes a sweep's samples in physical units directly into `out`,
@@ -371,12 +398,7 @@ impl Channel {
     /// channel.read_sweep_into(0, &mut buffer).unwrap();
     /// ```
     pub fn read_sweep_into(&self, sweep: usize, out: &mut [f32]) -> Result<(), AbfError> {
-        if sweep >= self.sweeps_count {
-            return Err(AbfError::SweepOutOfRange {
-                sweep,
-                sweeps_count: self.sweeps_count,
-            });
-        }
+        self.check_sweep(sweep)?;
         if out.len() != self.sweep_len {
             return Err(AbfError::BufferLengthMismatch {
                 expected: self.sweep_len,
@@ -388,18 +410,23 @@ impl Channel {
     }
 
     /// Returns a lazy, scaled iterator over a sweep's samples in physical
-    /// units, or `None` if `sweep` is out of range.
+    /// units.
     ///
-    /// Samples are decoded 4096 at a time into a buffer the
+    /// Samples are decoded 16384 at a time into a buffer the
     /// iterator owns: creating it allocates that buffer once, advancing it
     /// does not allocate. Samples that cannot be read come back as `0.0`.
     /// See [`Channel::sweep`] for the scaling rules.
-    pub fn sweep_iter(&self, sweep: usize) -> Option<impl ExactSizeIterator<Item = f32> + '_> {
-        if sweep >= self.sweeps_count {
-            return None;
-        }
+    ///
+    /// # Errors
+    ///
+    /// [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    pub fn sweep_iter(
+        &self,
+        sweep: usize,
+    ) -> Result<impl ExactSizeIterator<Item = f32> + '_, AbfError> {
+        self.check_sweep(sweep)?;
         let first = self.sweep_len.saturating_mul(sweep);
-        Some(ChunkedIter::new(
+        Ok(ChunkedIter::new(
             self,
             first,
             self.sweep_len,
@@ -409,16 +436,20 @@ impl Channel {
         ))
     }
 
-    /// Returns a lazy iterator over a sweep's raw, unscaled int16 samples,
-    /// or `None` if `sweep` is out of range or the channel is float32 (see
-    /// [`Channel::raw_sweep`]). Allocates like [`Channel::sweep_iter`];
-    /// samples that cannot be read come back as `0`.
-    pub fn raw_sweep_iter(&self, sweep: usize) -> Option<impl ExactSizeIterator<Item = i16> + '_> {
-        if sweep >= self.sweeps_count || self.file_kind != FileKind::I16 {
-            return None;
-        }
+    /// Returns a lazy iterator over a sweep's raw, unscaled int16 samples.
+    /// Allocates like [`Channel::sweep_iter`]; samples that cannot be read
+    /// come back as `0`.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Channel::raw_sweep`].
+    pub fn raw_sweep_iter(
+        &self,
+        sweep: usize,
+    ) -> Result<impl ExactSizeIterator<Item = i16> + '_, AbfError> {
+        self.check_raw_sweep(sweep)?;
         let first = self.sweep_len.saturating_mul(sweep);
-        Some(ChunkedIter::new(
+        Ok(ChunkedIter::new(
             self,
             first,
             self.sweep_len,
@@ -429,17 +460,16 @@ impl Channel {
     }
 
     /// Returns an iterator over every sweep in physical units, in order
-    /// (one item per sweep recorded in the file); every item is `Some` in
-    /// practice, since the indices are always in range. See
-    /// [`Channel::sweep`] for the scaling rules.
-    pub fn sweeps(&self) -> impl Iterator<Item = Option<Vec<f32>>> + '_ {
+    /// (one item per sweep recorded in the file). See [`Channel::sweep`] for
+    /// the scaling rules.
+    pub fn sweeps(&self) -> impl Iterator<Item = Result<Vec<f32>, AbfError>> + '_ {
         (0..self.sweeps_count).map(|s| self.sweep(s))
     }
 
     /// Deprecated alias for [`Channel::sweeps`].
     #[deprecated(since = "0.5.0", note = "use `Channel::sweeps` instead")]
     pub fn get_sweeps(&self) -> impl Iterator<Item = Option<Vec<f32>>> + '_ {
-        self.sweeps()
+        self.sweeps().map(Result::ok)
     }
 
     /// The number of samples in one sweep of this channel.
@@ -586,8 +616,8 @@ mod tests {
     #[test]
     fn get_raw_sweep_returns_none_at_sweeps_count_boundary() {
         let ch = make_channel(vec![0, 1, 2, 3, 4, 5], 3);
-        assert_eq!(ch.raw_sweep(3), None);
-        assert_eq!(ch.raw_sweep(usize::MAX), None);
+        assert!(ch.raw_sweep(3).is_err());
+        assert!(ch.raw_sweep(usize::MAX).is_err());
     }
 
     #[test]
@@ -619,10 +649,10 @@ mod tests {
     }
 
     #[test]
-    fn f32_channel_get_raw_sweep_is_always_none() {
+    fn f32_channel_raw_sweep_is_unsupported() {
         let ch = make_f32_channel(vec![1.5, -2.25, 3.0, 4.0], 2);
-        assert_eq!(ch.raw_sweep(0), None);
-        assert_eq!(ch.raw_sweep(1), None);
+        assert!(matches!(ch.raw_sweep(0), Err(AbfError::Unsupported(_))));
+        assert!(matches!(ch.raw_sweep(1), Err(AbfError::Unsupported(_))));
     }
 
     #[test]
@@ -638,7 +668,7 @@ mod tests {
     #[test]
     fn f32_channel_get_sweep_returns_none_out_of_range() {
         let ch = make_f32_channel(vec![1.5, -2.25], 1);
-        assert_eq!(ch.sweep(1), None);
+        assert!(ch.sweep(1).is_err());
     }
 
     #[test]
@@ -711,8 +741,8 @@ mod tests {
     #[test]
     fn sweep_iter_returns_none_out_of_range() {
         let ch = make_channel(vec![0, 1, 2, 3, 4, 5], 3);
-        assert!(ch.sweep_iter(3).is_none());
-        assert!(ch.sweep_iter(usize::MAX).is_none());
+        assert!(ch.sweep_iter(3).is_err());
+        assert!(ch.sweep_iter(usize::MAX).is_err());
     }
 
     #[test]
@@ -726,15 +756,18 @@ mod tests {
     }
 
     #[test]
-    fn raw_sweep_iter_returns_none_for_f32_channel() {
+    fn raw_sweep_iter_is_unsupported_for_f32_channel() {
         let ch = make_f32_channel(vec![1.5, -2.25], 1);
-        assert!(ch.raw_sweep_iter(0).is_none());
+        assert!(matches!(
+            ch.raw_sweep_iter(0),
+            Err(AbfError::Unsupported(_))
+        ));
     }
 
     #[test]
     fn raw_sweep_iter_returns_none_out_of_range() {
         let ch = make_channel(vec![0, 1, 2, 3, 4, 5], 3);
-        assert!(ch.raw_sweep_iter(3).is_none());
+        assert!(ch.raw_sweep_iter(3).is_err());
     }
 
     #[test]
@@ -937,8 +970,8 @@ mod tests {
             let exp = per_channel(c);
             for s in 0..2 {
                 let want = &exp[s * 3..(s + 1) * 3];
-                assert_eq!(ch.raw_sweep(s), None);
-                assert!(ch.raw_sweep_iter(s).is_none());
+                assert!(ch.raw_sweep(s).is_err());
+                assert!(ch.raw_sweep_iter(s).is_err());
                 assert_eq!(ch.sweep(s).unwrap(), want);
                 let mut buf = [f32::NAN; 3];
                 ch.read_sweep_into(s, &mut buf).unwrap();

@@ -379,7 +379,7 @@ pub fn run_case(case: Case, backend: Backend, path: &Path) -> Result<f64, AbfErr
         Case::FirstSecond => {
             let n = abf.sampling_rate() as usize;
             for channel in abf.channels() {
-                if let Some(it) = channel.sweep_iter(0) {
+                if let Ok(it) = channel.sweep_iter(0) {
                     sum += it.take(n).map(f64::from).sum::<f64>();
                 }
             }
@@ -387,7 +387,7 @@ pub fn run_case(case: Case, backend: Backend, path: &Path) -> Result<f64, AbfErr
         Case::StreamAll => {
             for channel in abf.channels() {
                 for sweep in 0..abf.sweep_count() {
-                    if let Some(it) = channel.sweep_iter(sweep) {
+                    if let Ok(it) = channel.sweep_iter(sweep) {
                         sum += it.map(f64::from).sum::<f64>();
                     }
                 }

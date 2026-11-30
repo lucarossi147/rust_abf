@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Breaking:** every sample-reading method returns `Result<_, AbfError>` instead of
+  `Option` (issue [25]). Migrate with `?`, or with `.ok()` if you want the old `Option`:
+  - `Abf::sweep(channel, sweep) -> Result<Vec<f32>, AbfError>`: `Err(ChannelOutOfRange)`
+    or `Err(SweepOutOfRange)`.
+  - `Abf::sweep_all_channels(sweep) -> Result<Vec<Vec<f32>>, AbfError>`.
+  - `Channel::sweep(sweep) -> Result<Vec<f32>, AbfError>`.
+  - `Channel::raw_sweep(sweep) -> Result<Vec<i16>, AbfError>`: `Err(Unsupported)` for
+    float32 channels.
+  - `Channel::sweep_iter(sweep) -> Result<impl ExactSizeIterator<Item = f32>, AbfError>`.
+  - `Channel::raw_sweep_iter(sweep) -> Result<impl ExactSizeIterator<Item = i16>, AbfError>`.
+  - `Channel::sweeps()` yields `Result<Vec<f32>, AbfError>`; replace `.flatten()` with
+    `.collect::<Result<Vec<_>, _>>()?`.
+  - The deprecated `get_*` aliases still return `Option` (they are removed in [25a]).
+- Added: `AbfError::ChannelOutOfRange { channel, channel_count }`.
 - Added: `Abf::time_iter`, a non-allocating `f64` iterator over the time (s) of each
   sample of a sweep, bit-identical to pyABF's `sweepX` (issue [24]).
 - Deprecated: `Abf::time_axis`. Its `f32` values give neighbouring samples the same

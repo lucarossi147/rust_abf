@@ -25,7 +25,7 @@ fn get_sweeps_count_matches_sweep_count() {
 #[test]
 fn get_sweep_in_channel_matches_sweep_with_swapped_argument_order() {
     let abf = Abf::from_file(Path::new(FIXTURE)).unwrap();
-    assert_eq!(abf.get_sweep_in_channel(0, 1), abf.sweep(1, 0));
+    assert_eq!(abf.get_sweep_in_channel(0, 1), abf.sweep(1, 0).ok());
 }
 
 #[test]
@@ -115,14 +115,14 @@ fn get_file_kind_matches_file_kind() {
 fn get_raw_sweep_matches_raw_sweep() {
     let abf = Abf::from_file(Path::new(FIXTURE)).unwrap();
     let channel = abf.channel(0).unwrap();
-    assert_eq!(channel.get_raw_sweep(0), channel.raw_sweep(0));
+    assert_eq!(channel.get_raw_sweep(0), channel.raw_sweep(0).ok());
 }
 
 #[test]
 fn get_sweep_matches_sweep() {
     let abf = Abf::from_file(Path::new(FIXTURE)).unwrap();
     let channel = abf.channel(0).unwrap();
-    assert_eq!(channel.get_sweep(0), channel.sweep(0));
+    assert_eq!(channel.get_sweep(0), channel.sweep(0).ok());
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn get_sweeps_matches_sweeps() {
     let abf = Abf::from_file(Path::new(FIXTURE)).unwrap();
     let channel = abf.channel(0).unwrap();
     let old: Vec<_> = channel.get_sweeps().collect();
-    let new: Vec<_> = channel.sweeps().collect();
+    let new: Vec<_> = channel.sweeps().map(Result::ok).collect();
     assert_eq!(old, new);
 }
 

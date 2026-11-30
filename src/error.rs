@@ -45,8 +45,7 @@ pub enum AbfError {
     },
     /// The file uses a recognized but not-yet-supported feature.
     Unsupported(String),
-    /// `Channel::read_sweep_into` was called with a sweep index that is out
-    /// of range for the channel's sweep count.
+    /// A sweep index is out of range for the channel's sweep count.
     SweepOutOfRange {
         /// The out-of-range sweep index that was requested.
         sweep: usize,
@@ -68,6 +67,13 @@ pub enum AbfError {
         expected: usize,
         /// The number of output buffers actually passed.
         actual: usize,
+    },
+    /// A channel index is out of range for the file's channel count.
+    ChannelOutOfRange {
+        /// The out-of-range channel index that was requested.
+        channel: usize,
+        /// The file's channel count.
+        channel_count: usize,
     },
 }
 
@@ -103,6 +109,13 @@ impl fmt::Display for AbfError {
             AbfError::ChannelCountMismatch { expected, actual } => write!(
                 f,
                 "got {actual} output buffer(s) but the file has {expected} channel(s)"
+            ),
+            AbfError::ChannelOutOfRange {
+                channel,
+                channel_count,
+            } => write!(
+                f,
+                "channel index {channel} out of range: file has {channel_count} channel(s)"
             ),
         }
     }
@@ -185,6 +198,14 @@ mod tests {
             }
             .to_string(),
             "got 1 output buffer(s) but the file has 2 channel(s)"
+        );
+        assert_eq!(
+            AbfError::ChannelOutOfRange {
+                channel: 4,
+                channel_count: 2
+            }
+            .to_string(),
+            "channel index 4 out of range: file has 2 channel(s)"
         );
     }
 
