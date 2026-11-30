@@ -221,17 +221,23 @@ impl Abf {
     }
 
     /// Returns channel `channel`'s sweep number `sweep`, in physical units.
-    #[must_use]
-    pub fn sweep(&self, channel: usize, sweep: usize) -> Option<Vec<f32>> {
-        if sweep >= self.sweeps_count {
-            return None;
-        }
-        self.channels.get(channel)?.sweep(sweep)
+    ///
+    /// # Errors
+    ///
+    /// - [`AbfError::ChannelOutOfRange`]: `channel` is not a valid channel index.
+    /// - [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    pub fn sweep(&self, channel: usize, sweep: usize) -> Result<Vec<f32>, AbfError> {
+        self.channels
+            .get(channel)
+            .ok_or(AbfError::ChannelOutOfRange {
+                channel,
+                channel_count: self.channels.len(),
+            })?
+            .sweep(sweep)
     }
 
     /// Returns sweep number `sweep` of **every** channel, in physical units
-    /// (one `Vec` per channel, in channel order), or `None` if `sweep` is out
-    /// of range.
+    /// (one `Vec` per channel, in channel order).
     ///
     /// Prefer this over calling [`Channel::sweep`] once per channel when you
     /// need all channels: ABF stores channels interleaved sample by sample,
@@ -251,10 +257,16 @@ impl Abf {
     /// assert_eq!(channels.len(), abf.channel_count());
     /// assert_eq!(channels[1], abf.channel(1).unwrap().sweep(0).unwrap());
     /// ```
-    #[must_use]
-    pub fn sweep_all_channels(&self, sweep: usize) -> Option<Vec<Vec<f32>>> {
+    ///
+    /// # Errors
+    ///
+    /// [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    pub fn sweep_all_channels(&self, sweep: usize) -> Result<Vec<Vec<f32>>, AbfError> {
         if sweep >= self.sweeps_count {
-            return None;
+            return Err(AbfError::SweepOutOfRange {
+                sweep,
+                sweeps_count: self.sweeps_count,
+            });
         }
         let mut outs: Vec<Vec<f32>> = self
             .channels
@@ -262,7 +274,7 @@ impl Abf {
             .map(|c| vec![0.0f32; c.sweep_len()])
             .collect();
         self.decode_all_channels_par(sweep, &mut outs);
-        Some(outs)
+        Ok(outs)
     }
 
     /// Decodes sweep number `sweep` of every channel into `outs` (one
@@ -466,7 +478,7 @@ impl Abf {
     /// (`(sweep, channel)` instead of `(channel, sweep)`).
     #[deprecated(since = "0.5.0", note = "use `Abf::sweep` instead")]
     pub fn get_sweep_in_channel(&self, sweep: u32, channel: u32) -> Option<Vec<f32>> {
-        self.sweep(channel as usize, sweep as usize)
+        self.sweep(channel as usize, sweep as usize).ok()
     }
 
     /// Which ABF format version this file was parsed as.
@@ -857,8 +869,8 @@ mod tests {
                 sweeps_count: 2
             })
         ));
-        assert!(abf.sweep_all_channels(2).is_none());
-        assert!(abf.sweep_all_channels(usize::MAX).is_none());
+        assert!(abf.sweep_all_channels(2).is_err());
+        assert!(abf.sweep_all_channels(usize::MAX).is_err());
 
         let mut one = vec![vec![7.0f32; 4]];
         assert!(matches!(
@@ -920,8 +932,8 @@ mod tests {
         assert!(!abf.uses_single_pass());
         let mut empty: Vec<Vec<f32>> = Vec::new();
         abf.read_sweep_all_channels_into(0, &mut empty).unwrap();
-        assert_eq!(abf.sweep_all_channels(0), Some(Vec::new()));
-        assert!(abf.sweep_all_channels(1).is_none());
+        assert!(abf.sweep_all_channels(0).unwrap().is_empty());
+        assert!(abf.sweep_all_channels(1).is_err());
         assert!(matches!(
             abf.read_sweep_all_channels_into(1, &mut empty),
             Err(AbfError::SweepOutOfRange { .. })

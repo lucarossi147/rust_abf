@@ -37,7 +37,7 @@ fn check(abf: &Abf, label: &str) {
             );
         }
     }
-    assert!(abf.sweep_all_channels(abf.sweep_count()).is_none());
+    assert!(abf.sweep_all_channels(abf.sweep_count()).is_err());
 }
 
 #[test]

@@ -105,5 +105,5 @@ fn opens_file_larger_than_4gib_and_reads_last_sweep() {
     assert!(s0[1..].iter().all(|&v| v == 0));
     assert_eq!(s1[SWEEP_LEN as usize - 1], -4321);
     assert!(s1[..SWEEP_LEN as usize - 1].iter().all(|&v| v == 0));
-    assert!(ch0.raw_sweep(SWEEPS as usize).is_none());
+    assert!(ch0.raw_sweep(SWEEPS as usize).is_err());
 }

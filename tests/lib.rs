@@ -33,7 +33,7 @@ mod tests {
         assert!(matches!(ch0.uom(), Some("mV")));
         assert!(matches!(abf.sweep_count(), 3));
         for s in 0..abf.sweep_count() {
-            assert_eq!(ch0.sweep(s).map(|ch| ch.len()), Some(600_000));
+            assert_eq!(ch0.sweep(s).unwrap().len(), 600_000);
         }
     }
 
@@ -189,7 +189,7 @@ mod tests {
     fn test_raw_sweep_out_of_bounds_is_none() {
         let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
         let ch0 = abf.channel(0).unwrap();
-        assert_eq!(ch0.raw_sweep(abf.sweep_count() + 1), None);
+        assert!(ch0.raw_sweep(abf.sweep_count() + 1).is_err());
     }
 
     #[test]
@@ -197,16 +197,16 @@ mod tests {
         let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
         let ch0 = abf.channel(0).unwrap();
         let sweeps_count = abf.sweep_count();
-        assert_eq!(ch0.raw_sweep(sweeps_count), None);
-        assert_eq!(ch0.sweep(sweeps_count), None);
+        assert!(ch0.raw_sweep(sweeps_count).is_err());
+        assert!(ch0.sweep(sweeps_count).is_err());
     }
 
     #[test]
     fn test_sweep_at_usize_max_is_none() {
         let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
         let ch0 = abf.channel(0).unwrap();
-        assert_eq!(ch0.raw_sweep(usize::MAX), None);
-        assert_eq!(ch0.sweep(usize::MAX), None);
+        assert!(ch0.raw_sweep(usize::MAX).is_err());
+        assert!(ch0.sweep(usize::MAX).is_err());
     }
 
     #[test]

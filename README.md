@@ -69,9 +69,9 @@ let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
 let total_points: usize = abf
     .channels()
     .flat_map(rust_abf::Channel::sweeps)
-    .flatten()
-    .map(|sweep| sweep.len())
-    .sum();
+    .map(|sweep| sweep.map(|s| s.len()))
+    .sum::<Result<usize, _>>()
+    .unwrap();
 assert_eq!(total_points, 500_000);
 ```
 
@@ -170,7 +170,8 @@ representations are *not* treated the same way:
 
 - `i16` samples are scaled with the channel's `gain`/`offset` (`raw as f32 * gain + offset`)
   to produce physical units. The unscaled integers are still available via
-  [`Channel::raw_sweep`]/[`Channel::raw_sweep_iter`], which return `None` for `f32` channels.
+  [`Channel::raw_sweep`]/[`Channel::raw_sweep_iter`], which return
+  `Err(AbfError::Unsupported(_))` for `f32` channels.
 - `f32` samples are already stored in physical units and are returned unscaled, ignoring
   `gain`/`offset` — matching pyABF, which does not apply scaling to `f32` (`"float"`) data
   either.
