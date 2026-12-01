@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Window reads (issue [27]): `Channel::read_samples_into(start, out)` and
+  `Abf::read_samples_all_channels_into(start, outs)` decode any sample range, counted
+  across sweeps, into caller-supplied buffers without allocating, so a long gap-free
+  recording can be read window by window. Out-of-range windows return the new
+  `AbfError::SampleOutOfRange`. `AbfError::BufferLengthMismatch` now reads "does not
+  match expected length" instead of "sweep length".
+
 - **Breaking:** removed every deprecated alias (issue [25a]). Replace:
   - `Abf`: `get_channels_count()` → `channel_count()`, `get_sweeps_count()` →
     `sweep_count()`, `get_sweep_in_channel(sweep, channel)` → `sweep(channel, sweep)`,

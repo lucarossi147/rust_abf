@@ -96,6 +96,45 @@ fn bench_read_all_channels_into(c: &mut Criterion) {
     group.finish();
 }
 
+/// The gap-free stand-in: 18425108 is one 10 s sweep of 2 channels at 25 kHz.
+const WINDOW_FIXTURE: &str = "tests/test_abf/18425108.abf";
+
+/// Reads the whole recording in back-to-back windows of 1 s (100 KB of
+/// interleaved data: per-channel path) and 5 s (500 KB: single-pass path).
+fn bench_windows(c: &mut Criterion, name: &str, read: impl Fn(&Abf, usize, &mut [Vec<f32>])) {
+    let abf = Abf::from_file(Path::new(WINDOW_FIXTURE)).unwrap();
+    let rate = abf.sampling_rate() as usize;
+    let total = abf.channel(0).unwrap().sweep_len() * abf.sweep_count();
+    let mut group = c.benchmark_group(name);
+    for secs in [1, 5] {
+        let len = secs * rate;
+        let mut buffers = vec![vec![0.0f32; len]; abf.channel_count()];
+        group.bench_function(format!("{secs}s"), |b| {
+            b.iter(|| {
+                for start in (0..=total - len).step_by(len) {
+                    read(&abf, start, &mut buffers);
+                    black_box(&buffers);
+                }
+            });
+        });
+    }
+    group.finish();
+}
+
+fn bench_read_window_into(c: &mut Criterion) {
+    bench_windows(c, "read_window_into", |abf, start, buffers| {
+        for (channel, buf) in abf.channels().zip(buffers.iter_mut()) {
+            channel.read_samples_into(start, buf).unwrap();
+        }
+    });
+}
+
+fn bench_read_window_all_channels_into(c: &mut Criterion) {
+    bench_windows(c, "read_window_all_channels_into", |abf, start, buffers| {
+        abf.read_samples_all_channels_into(start, buffers).unwrap();
+    });
+}
+
 fn bench_sweep_all_channels(c: &mut Criterion) {
     let mut group = c.benchmark_group("sweep_all_channels");
     for fixture in FIXTURES {
@@ -140,6 +179,8 @@ criterion_group!(
     bench_read_all_sweeps_into,
     bench_read_all_channels_into,
     bench_sweep_all_channels,
-    bench_sweep_iter
+    bench_sweep_iter,
+    bench_read_window_into,
+    bench_read_window_all_channels_into
 );
 criterion_main!(benches);

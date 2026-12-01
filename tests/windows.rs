@@ -78,7 +78,7 @@ fn windows_cross_sweep_boundaries() {
     assert!(abf.sweep_count() >= 3);
     // Small (per-channel path) and large (100k frames x 2 channels x 2 bytes
     // = 400 KB, above SINGLE_PASS_MIN_BYTES: single-pass path).
-    assert!(100_000 * 2 * 2 >= Abf::SINGLE_PASS_MIN_BYTES);
+    const _: () = assert!(100_000 * 2 * 2 >= Abf::SINGLE_PASS_MIN_BYTES);
     for len in [10, 1000, 100_000] {
         check_window(&abf, &full, sweep_len - len / 2, len, "boundary 0/1");
         check_window(&abf, &full, 2 * sweep_len - len / 2, len, "boundary 1/2");
