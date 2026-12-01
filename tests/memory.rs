@@ -96,6 +96,35 @@ fn read_sweep_all_channels_into_does_not_allocate_after_the_buffers_are_reused()
     }
 }
 
+/// Issue [27]: reading a recording window by window with reused buffers
+/// must not allocate, so peak memory depends on the window, not the file.
+/// 1 s windows take the per-channel path; 100k-frame windows of a
+/// two-channel file take the single-pass path.
+#[test]
+fn window_reads_do_not_allocate() {
+    for fixture in FIXTURES {
+        let abf = Abf::from_file(Path::new(fixture)).unwrap();
+        let n = abf.channel(0).unwrap().sweep_len() * abf.sweep_count();
+        for len in [abf.sampling_rate() as usize, 100_000] {
+            let mut buf = vec![0.0f32; len];
+            let mut bufs = vec![vec![0.0f32; len]; abf.channel_count()];
+            let (_, peak_bytes) = peak_bytes_during(&ALLOCATOR, || {
+                for start in (0..=n - len).step_by(len) {
+                    for channel in abf.channels() {
+                        channel.read_samples_into(start, &mut buf).unwrap();
+                    }
+                    abf.read_samples_all_channels_into(start, &mut bufs)
+                        .unwrap();
+                }
+            });
+            assert_eq!(
+                peak_bytes, 0,
+                "{fixture} len {len}: window reads peak bytes = {peak_bytes}, expected 0"
+            );
+        }
+    }
+}
+
 /// Issue [24]: `Abf::time_iter` computes timestamps on the fly instead of
 /// collecting one float per sample.
 #[test]
