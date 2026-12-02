@@ -69,26 +69,26 @@ pub(crate) fn frame_range_len(frames: usize) -> usize {
 /// feature is enabled (and there is more than one item), sequentially
 /// otherwise. Used to decode several channels' output buffers at once.
 #[cfg(feature = "parallel")]
-pub(crate) fn for_each_maybe_par<I, F>(items: &mut [I], f: F)
+pub(crate) fn try_for_each_maybe_par<I, F>(items: &mut [I], f: F) -> std::io::Result<()>
 where
     I: Send,
-    F: Fn(&mut I) + Sync + Send,
+    F: Fn(&mut I) -> std::io::Result<()> + Sync + Send,
 {
     use rayon::prelude::*;
     if items.len() > 1 {
-        items.par_iter_mut().for_each(f);
+        items.par_iter_mut().try_for_each(f)
     } else {
-        items.iter_mut().for_each(f);
+        items.iter_mut().try_for_each(f)
     }
 }
 
 /// Sequential fallback used when the `parallel` feature is disabled.
 #[cfg(not(feature = "parallel"))]
-pub(crate) fn for_each_maybe_par<I, F>(items: &mut [I], f: F)
+pub(crate) fn try_for_each_maybe_par<I, F>(items: &mut [I], f: F) -> std::io::Result<()>
 where
-    F: Fn(&mut I),
+    F: Fn(&mut I) -> std::io::Result<()>,
 {
-    items.iter_mut().for_each(f);
+    items.iter_mut().try_for_each(f)
 }
 
 #[cfg(test)]
@@ -119,9 +119,15 @@ mod tests {
     }
 
     #[test]
-    fn for_each_maybe_par_visits_every_item() {
+    fn try_for_each_maybe_par_visits_every_item_and_reports_errors() {
         let mut items = vec![1, 2, 3];
-        for_each_maybe_par(&mut items, |x| *x *= 10);
+        try_for_each_maybe_par(&mut items, |x| {
+            *x *= 10;
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(items, vec![10, 20, 30]);
+        let fail = |_: &mut i32| Err(std::io::ErrorKind::UnexpectedEof.into());
+        assert!(try_for_each_maybe_par(&mut items, fail).is_err());
     }
 }

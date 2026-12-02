@@ -93,7 +93,7 @@ pub(crate) struct ChannelParams {
 /// memory once and then served from cache while every channel's samples
 /// are pulled out of it with the vectorised [`decode`] kernel. Output
 /// samples whose bytes lie beyond the end of `src` are left untouched; the
-/// caller validates the range (or zero-fills) beforehand. Does not allocate.
+/// caller validates the range beforehand. Does not allocate.
 pub(crate) fn decode_frames_blocked<B: AsMut<[f32]>>(
     src: &[u8],
     stride: usize,

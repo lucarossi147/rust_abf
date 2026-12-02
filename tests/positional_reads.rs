@@ -33,11 +33,17 @@ fn from_file_reads_exactly_what_from_bytes_reads() {
                 let mut out = vec![0.0; a.sweep_len()];
                 a.read_sweep_into(sweep, &mut out).unwrap();
                 assert_eq!(bits(&out), expected);
-                let iter: Vec<f32> = a.sweep_iter(sweep).unwrap().collect();
+                let iter: Vec<f32> = a
+                    .sweep_iter(sweep)
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
                 assert_eq!(bits(&iter), expected);
                 assert_eq!(a.raw_sweep(sweep).ok(), b.raw_sweep(sweep).ok());
-                let raw_iter: Option<Vec<i16>> =
-                    a.raw_sweep_iter(sweep).ok().map(Iterator::collect);
+                let raw_iter: Option<Vec<i16>> = a
+                    .raw_sweep_iter(sweep)
+                    .ok()
+                    .map(|it| it.collect::<Result<_, _>>().unwrap());
                 assert_eq!(raw_iter, b.raw_sweep(sweep).ok());
             }
         }

@@ -229,15 +229,15 @@ impl Channel {
 
     /// Decodes this channel's samples `first..first + out.len()` (counted
     /// across sweeps) with `sample`, splitting the work across threads if
-    /// `allow_par` and the `parallel` feature allow it. If anything cannot
-    /// be read, `out` is filled with `T::default()` instead.
+    /// `allow_par` and the `parallel` feature allow it. On error, `out` may
+    /// be partly written.
     fn decode_into<T: Copy + Default + Send>(
         &self,
         first: usize,
         out: &mut [T],
         allow_par: bool,
         sample: impl Fn(&[u8]) -> T + Copy + Send + Sync,
-    ) {
+    ) -> io::Result<()> {
         let (stride, width) = (self.stride(), self.file_kind.sample_width());
         let in_frame = self.channel_index.saturating_mul(width);
         let read = |first: usize, out: &mut [T]| {
@@ -247,18 +247,20 @@ impl Channel {
                 }
             })
         };
-        let result = if allow_par {
+        if allow_par {
             crate::parallel::split_maybe_par(first, out, read)
         } else {
             read(first, out)
-        };
-        if result.is_err() {
-            out.fill(T::default());
         }
     }
 
     /// Decodes samples `first..first + out.len()` in physical units.
-    pub(crate) fn decode_scaled(&self, first: usize, out: &mut [f32], allow_par: bool) {
+    pub(crate) fn decode_scaled(
+        &self,
+        first: usize,
+        out: &mut [f32],
+        allow_par: bool,
+    ) -> io::Result<()> {
         let (gain, offset) = (self.gain, self.offset);
         match self.file_kind {
             FileKind::I16 => self.decode_into(first, out, allow_par, move |c| {
@@ -271,9 +273,14 @@ impl Channel {
     /// Decodes `sweep` (already range-checked) into `out` (already exactly
     /// `sweep_len` long) in physical units. `allow_par` lets allocating
     /// callers use the `parallel` feature; allocation-free callers pass
-    /// `false`. Data that cannot be read decodes as all zeros.
-    pub(crate) fn decode_sweep_unchecked(&self, sweep: usize, out: &mut [f32], allow_par: bool) {
-        self.decode_scaled(self.sweep_len.saturating_mul(sweep), out, allow_par);
+    /// `false`.
+    pub(crate) fn decode_sweep_unchecked(
+        &self,
+        sweep: usize,
+        out: &mut [f32],
+        allow_par: bool,
+    ) -> io::Result<()> {
+        self.decode_scaled(self.sweep_len.saturating_mul(sweep), out, allow_par)
     }
 
     /// `Err(SweepOutOfRange)` unless `sweep` is a valid sweep index.
@@ -311,10 +318,12 @@ impl Channel {
     ///
     /// - [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
     /// - [`AbfError::Unsupported`]: the channel is [`FileKind::F32`].
+    /// - [`AbfError::Io`]: the samples could not be read (e.g. the file was
+    ///   truncated after opening).
     pub fn raw_sweep(&self, sweep: usize) -> Result<Vec<i16>, AbfError> {
         self.check_raw_sweep(sweep)?;
         let mut out = vec![0i16; self.sweep_len];
-        self.decode_into(self.sweep_len.saturating_mul(sweep), &mut out, true, le_i16);
+        self.decode_into(self.sweep_len.saturating_mul(sweep), &mut out, true, le_i16)?;
         Ok(out)
     }
 
@@ -325,11 +334,13 @@ impl Channel {
     ///
     /// # Errors
     ///
-    /// [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    /// - [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    /// - [`AbfError::Io`]: the samples could not be read (e.g. the file was
+    ///   truncated after opening).
     pub fn sweep(&self, sweep: usize) -> Result<Vec<f32>, AbfError> {
         self.check_sweep(sweep)?;
         let mut out = vec![0.0f32; self.sweep_len];
-        self.decode_sweep_unchecked(sweep, &mut out, true);
+        self.decode_sweep_unchecked(sweep, &mut out, true)?;
         Ok(out)
     }
 
@@ -346,6 +357,9 @@ impl Channel {
     ///   for this channel.
     /// - [`AbfError::BufferLengthMismatch`]: `out`'s length does not equal
     ///   [`Channel::sweep_len`].
+    ///
+    /// [`AbfError::Io`] if the samples could not be read (e.g. the file was
+    /// truncated after opening); `out` may then be partly written.
     ///
     /// # Examples
     ///
@@ -366,7 +380,7 @@ impl Channel {
                 actual: out.len(),
             });
         }
-        self.decode_sweep_unchecked(sweep, out, false);
+        self.decode_sweep_unchecked(sweep, out, false)?;
         Ok(())
     }
 
@@ -377,14 +391,16 @@ impl Channel {
     /// end, so the valid range is `0..sweep_len() * sweep_count`; a window
     /// may cross sweep boundaries. For a gap-free file (one sweep) this reads
     /// a time window without touching the rest of the file. Scaling is as in
-    /// [`Channel::read_sweep_into`], and data that cannot be read decodes as
-    /// zeros, as for sweeps.
+    /// [`Channel::read_sweep_into`].
     ///
     /// # Errors
     ///
     /// [`AbfError::SampleOutOfRange`], without modifying `out`, if
     /// `start + out.len()` overflows or is past the last sample. A
     /// zero-length window at the very end is `Ok`.
+    ///
+    /// [`AbfError::Io`] if the samples could not be read (e.g. the file was
+    /// truncated after opening); `out` may then be partly written.
     ///
     /// # Examples
     ///
@@ -401,7 +417,7 @@ impl Channel {
     /// ```
     pub fn read_samples_into(&self, start: usize, out: &mut [f32]) -> Result<(), AbfError> {
         self.check_window(start, out.len())?;
-        self.decode_scaled(start, out, false);
+        self.decode_scaled(start, out, false)?;
         Ok(())
     }
 
@@ -424,31 +440,44 @@ impl Channel {
     ///
     /// Samples are decoded 16384 at a time into a buffer the
     /// iterator owns: creating it allocates that buffer once, advancing it
-    /// does not allocate. Samples that cannot be read come back as `0.0`.
-    /// See [`Channel::sweep`] for the scaling rules.
+    /// does not allocate. See [`Channel::sweep`] for the scaling rules.
+    ///
+    /// The iterator always yields exactly [`Channel::sweep_len`] items. If a
+    /// block of 16384 samples cannot be read (e.g. the file was truncated
+    /// after opening), each of its items is an [`AbfError::Io`] with the
+    /// read error's kind; the following blocks are still tried.
     ///
     /// # Errors
     ///
     /// [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rust_abf::Abf;
+    /// use std::path::Path;
+    ///
+    /// let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
+    /// let channel = abf.channel(0).unwrap();
+    /// let samples: Vec<f32> = channel.sweep_iter(0).unwrap().collect::<Result<_, _>>().unwrap();
+    /// assert_eq!(samples.len(), channel.sweep_len());
+    /// ```
     pub fn sweep_iter(
         &self,
         sweep: usize,
-    ) -> Result<impl ExactSizeIterator<Item = f32> + '_, AbfError> {
+    ) -> Result<impl ExactSizeIterator<Item = Result<f32, AbfError>> + '_, AbfError> {
         self.check_sweep(sweep)?;
         let first = self.sweep_len.saturating_mul(sweep);
         Ok(ChunkedIter::new(
             self,
             first,
             self.sweep_len,
-            |ch, first, out| {
-                ch.decode_scaled(first, out, false);
-            },
+            |ch, first, out| ch.decode_scaled(first, out, false),
         ))
     }
 
     /// Returns a lazy iterator over a sweep's raw, unscaled int16 samples.
-    /// Allocates like [`Channel::sweep_iter`]; samples that cannot be read
-    /// come back as `0`.
+    /// Allocates and reports unreadable samples like [`Channel::sweep_iter`].
     ///
     /// # Errors
     ///
@@ -456,16 +485,14 @@ impl Channel {
     pub fn raw_sweep_iter(
         &self,
         sweep: usize,
-    ) -> Result<impl ExactSizeIterator<Item = i16> + '_, AbfError> {
+    ) -> Result<impl ExactSizeIterator<Item = Result<i16, AbfError>> + '_, AbfError> {
         self.check_raw_sweep(sweep)?;
         let first = self.sweep_len.saturating_mul(sweep);
         Ok(ChunkedIter::new(
             self,
             first,
             self.sweep_len,
-            |ch, first, out| {
-                ch.decode_into(first, out, false, le_i16);
-            },
+            |ch, first, out| ch.decode_into(first, out, false, le_i16),
         ))
     }
 
@@ -488,50 +515,55 @@ const ITER_CHUNK: usize = 16 * 1024;
 
 /// Iterator over `len` samples of a channel starting at sample `first`
 /// (counted across sweeps), decoded [`ITER_CHUNK`] at a time by `fill`.
+/// Every item of a block `fill` failed on is an `Err` with that error's kind.
 struct ChunkedIter<'a, T> {
     channel: &'a Channel,
     next: usize,
     end: usize,
     buf: Vec<T>,
     pos: usize,
-    fill: fn(&Channel, usize, &mut [T]),
+    failed: Option<io::ErrorKind>,
+    fill: Fill<T>,
 }
 
+type Fill<T> = fn(&Channel, usize, &mut [T]) -> io::Result<()>;
+
 impl<'a, T: Copy + Default> ChunkedIter<'a, T> {
-    fn new(
-        channel: &'a Channel,
-        first: usize,
-        len: usize,
-        fill: fn(&Channel, usize, &mut [T]),
-    ) -> Self {
+    fn new(channel: &'a Channel, first: usize, len: usize, fill: Fill<T>) -> Self {
         Self {
             channel,
             next: first,
             end: first.saturating_add(len),
             buf: Vec::with_capacity(ITER_CHUNK.min(len)),
             pos: 0,
+            failed: None,
             fill,
         }
     }
 }
 
 impl<T: Copy + Default> Iterator for ChunkedIter<'_, T> {
-    type Item = T;
+    type Item = Result<T, AbfError>;
 
-    fn next(&mut self) -> Option<T> {
+    fn next(&mut self) -> Option<Self::Item> {
         if self.pos == self.buf.len() {
             let n = ITER_CHUNK.min(self.end - self.next);
             if n == 0 {
                 return None;
             }
             self.buf.resize(n, T::default());
-            (self.fill)(self.channel, self.next, &mut self.buf);
+            self.failed = (self.fill)(self.channel, self.next, &mut self.buf)
+                .err()
+                .map(|e| e.kind());
             self.next += n;
             self.pos = 0;
         }
         let item = self.buf.get(self.pos).copied();
         self.pos += 1;
-        item
+        match self.failed {
+            Some(kind) => Some(Err(AbfError::Io(kind.into()))),
+            None => item.map(Ok),
+        }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1030,7 +1062,8 @@ mod tests {
         assert_eq!(io_kind(&ch.raw_sweep(1)), eof);
         let mut buf = [7.0f32; 4];
         assert_eq!(io_kind(&ch.read_sweep_into(1, &mut buf)), eof);
-        assert_eq!(io_kind(&ch.read_samples_into(2, &mut buf)), eof);
+        assert_eq!(io_kind(&ch.read_samples_into(4, &mut buf)), eof);
+        assert!(ch.read_samples_into(2, &mut buf).is_ok());
         // Iterators keep their exact length: one `Err` per unreadable sample.
         let items: Vec<_> = ch.sweep_iter(1).unwrap().collect();
         assert_eq!(items.len(), 4);

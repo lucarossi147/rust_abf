@@ -160,7 +160,7 @@ fn bench_sweep_iter(c: &mut Criterion) {
                     let mut buf = vec![0.0f32; channel.sweep_len()];
                     for sweep in 0..abf.sweep_count() {
                         for (o, x) in buf.iter_mut().zip(channel.sweep_iter(sweep).unwrap()) {
-                            *o = x;
+                            *o = x.unwrap();
                         }
                         black_box(&buf);
                     }
