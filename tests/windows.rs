@@ -10,24 +10,9 @@ const FIXTURES: &[&str] = &[
     "tests/test_abf/18425108.abf",
 ];
 
-/// Same fixed-seed xorshift64 as `tests/errors.rs`.
-struct Xorshift64(u64);
-
-impl Xorshift64 {
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    /// Returns a value in `0..bound`. `bound` must be non-zero.
-    fn next_below(&mut self, bound: usize) -> usize {
-        (self.next_u64() % bound as u64) as usize
-    }
-}
+#[path = "common/xorshift.rs"]
+mod xorshift;
+use xorshift::Xorshift64;
 
 fn bits(v: &[f32]) -> Vec<u32> {
     v.iter().map(|x| x.to_bits()).collect()
@@ -61,7 +46,7 @@ fn random_windows_match_the_full_data() {
         let abf = Abf::from_file(Path::new(fixture)).unwrap();
         let full = all_samples(&abf);
         let n = full[0].len();
-        let mut rng = Xorshift64(0x5EED_2700_0000_0001);
+        let mut rng = Xorshift64::new(0x5EED_2700_0000_0001);
         for _ in 0..40 {
             let len = rng.next_below(n.min(150_000) + 1);
             let start = rng.next_below(n - len + 1);

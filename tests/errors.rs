@@ -9,29 +9,9 @@ use std::path::Path;
 
 const FIXTURE: &str = "tests/test_abf/18425108.abf";
 
-/// Small deterministic xorshift64 PRNG so the fuzz tests are reproducible
-/// without adding a `rand` dev-dependency.
-struct Xorshift64(u64);
-
-impl Xorshift64 {
-    fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    /// Returns a value in `0..bound`. `bound` must be non-zero.
-    fn next_below(&mut self, bound: usize) -> usize {
-        (self.next_u64() % bound as u64) as usize
-    }
-}
+#[path = "common/xorshift.rs"]
+mod xorshift;
+use xorshift::Xorshift64;
 
 /// Runs `Abf::from_file` on `path` inside `catch_unwind`, failing the test
 /// with a clear message (instead of aborting the whole test binary) if it
