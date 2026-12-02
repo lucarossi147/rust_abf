@@ -750,7 +750,7 @@ mod tests {
         ch.offset = 1.0;
         let iter = ch.sweep_iter(1).unwrap();
         assert_eq!(iter.len(), 2);
-        assert_eq!(iter.collect::<Vec<_>>(), vec![7.0, 9.0]);
+        assert_eq!(iter.collect::<Result<Vec<_>, _>>().unwrap(), vec![7.0, 9.0]);
     }
 
     #[test]
@@ -773,7 +773,7 @@ mod tests {
         let ch = make_channel(vec![0, 1, 2, 3, 4, 5], 3);
         let iter = ch.raw_sweep_iter(2).unwrap();
         assert_eq!(iter.len(), 2);
-        assert_eq!(iter.collect::<Vec<_>>(), vec![4, 5]);
+        assert_eq!(iter.collect::<Result<Vec<_>, _>>().unwrap(), vec![4, 5]);
     }
 
     #[test]
@@ -935,10 +935,10 @@ mod tests {
                 assert_eq!(buf.to_vec(), scaled);
                 let it = ch.sweep_iter(s).unwrap();
                 assert_eq!(it.len(), 5);
-                assert_eq!(it.collect::<Vec<_>>(), scaled);
+                assert_eq!(it.collect::<Result<Vec<_>, _>>().unwrap(), scaled);
                 let it = ch.raw_sweep_iter(s).unwrap();
                 assert_eq!(it.len(), 5);
-                assert_eq!(it.collect::<Vec<_>>(), raw);
+                assert_eq!(it.collect::<Result<Vec<_>, _>>().unwrap(), raw);
             }
         }
     }
@@ -976,7 +976,7 @@ mod tests {
                 assert_eq!(buf, *want);
                 let it = ch.sweep_iter(s).unwrap();
                 assert_eq!(it.len(), 3);
-                assert_eq!(it.collect::<Vec<_>>(), want);
+                assert_eq!(it.collect::<Result<Vec<_>, _>>().unwrap(), want);
             }
         }
     }
@@ -998,8 +998,16 @@ mod tests {
         assert_eq!(ch1.raw_sweep(0).unwrap(), vec![-1, -2, -3]);
     }
 
+    /// The kind of an `Err(AbfError::Io)`, `None` for anything else.
+    fn io_kind<T>(r: &Result<T, AbfError>) -> Option<io::ErrorKind> {
+        match r {
+            Err(AbfError::Io(e)) => Some(e.kind()),
+            _ => None,
+        }
+    }
+
     #[test]
-    fn truncated_data_yields_zeros_for_the_incomplete_sweep() {
+    fn truncated_data_is_an_error_for_the_incomplete_sweep() {
         // Claims 2 sweeps x 4 samples, but the bytes stop one byte short of
         // covering sweep 1's last sample.
         let mut bytes = i16_bytes(&[1, 2, 3, 4, 5, 6, 7, 8]);
@@ -1009,29 +1017,57 @@ mod tests {
             layout(&storage, 0, 0, 1, 8, FileKind::I16),
             None,
             2.0,
-            0.0,
+            1.0,
             None,
             2,
         );
         assert_eq!(ch.sweep_len(), 4);
         assert_eq!(ch.raw_sweep(0).unwrap(), vec![1, 2, 3, 4]);
-        assert_eq!(ch.sweep(0).unwrap(), vec![2.0, 4.0, 6.0, 8.0]);
+        assert_eq!(ch.sweep(0).unwrap(), vec![3.0, 5.0, 7.0, 9.0]);
 
-        assert_eq!(ch.sweep(1).unwrap(), vec![0.0; 4]);
-        assert_eq!(ch.raw_sweep(1).unwrap(), vec![0; 4]);
+        let eof = Some(io::ErrorKind::UnexpectedEof);
+        assert_eq!(io_kind(&ch.sweep(1)), eof);
+        assert_eq!(io_kind(&ch.raw_sweep(1)), eof);
         let mut buf = [7.0f32; 4];
-        ch.read_sweep_into(1, &mut buf).unwrap();
-        assert_eq!(buf, [0.0; 4]);
-        let it = ch.sweep_iter(1).unwrap();
-        assert_eq!(it.len(), 4);
-        assert_eq!(it.collect::<Vec<_>>(), vec![0.0; 4]);
-        let it = ch.raw_sweep_iter(1).unwrap();
-        assert_eq!(it.len(), 4);
-        assert_eq!(it.collect::<Vec<_>>(), vec![0; 4]);
+        assert_eq!(io_kind(&ch.read_sweep_into(1, &mut buf)), eof);
+        assert_eq!(io_kind(&ch.read_samples_into(2, &mut buf)), eof);
+        // Iterators keep their exact length: one `Err` per unreadable sample.
+        let items: Vec<_> = ch.sweep_iter(1).unwrap().collect();
+        assert_eq!(items.len(), 4);
+        assert!(items.iter().all(|r| io_kind(r) == eof));
+        let items: Vec<_> = ch.raw_sweep_iter(1).unwrap().collect();
+        assert_eq!(items.len(), 4);
+        assert!(items.iter().all(|r| io_kind(r) == eof));
     }
 
     #[test]
-    fn truncated_multi_channel_f32_yields_zeros() {
+    fn sweep_iter_reports_errors_only_for_the_unreadable_block() {
+        let n = ITER_CHUNK + 10;
+        let values: Vec<i16> = (0..n).map(|i| (i % 1000) as i16).collect();
+        let mut bytes = i16_bytes(&values);
+        bytes.pop();
+        let storage = owned_storage(bytes);
+        let ch = Channel::new(
+            layout(&storage, 0, 0, 1, n, FileKind::I16),
+            None,
+            1.0,
+            0.0,
+            None,
+            1,
+        );
+        let items: Vec<_> = ch.sweep_iter(0).unwrap().collect();
+        assert_eq!(items.len(), n);
+        for (i, item) in items.iter().enumerate() {
+            if i < ITER_CHUNK {
+                assert_eq!(item.as_ref().unwrap(), &f32::from(values[i]), "{i}");
+            } else {
+                assert_eq!(io_kind(item), Some(io::ErrorKind::UnexpectedEof), "{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_multi_channel_f32_is_an_error() {
         // 2 channels, 1 sweep of 3 frames claimed, only 2 frames present.
         let storage = owned_storage(f32_bytes(&[1.0, -1.0, 2.0, -2.0]));
         for c in 0..2 {
@@ -1043,16 +1079,17 @@ mod tests {
                 None,
                 1,
             );
-            assert_eq!(ch.sweep(0).unwrap(), vec![0.0; 3]);
+            assert!(io_kind(&ch.sweep(0)).is_some());
             let mut buf = [5.0f32; 3];
-            ch.read_sweep_into(0, &mut buf).unwrap();
-            assert_eq!(buf, [0.0; 3]);
-            assert_eq!(ch.sweep_iter(0).unwrap().collect::<Vec<_>>(), vec![0.0; 3]);
+            assert!(io_kind(&ch.read_sweep_into(0, &mut buf)).is_some());
+            let items: Vec<_> = ch.sweep_iter(0).unwrap().collect();
+            assert_eq!(items.len(), 3);
+            assert!(items.iter().all(|r| io_kind(r).is_some()));
         }
     }
 
     #[test]
-    fn huge_data_offset_does_not_overflow_or_panic() {
+    fn huge_data_offset_is_an_error_not_an_overflow_or_panic() {
         let storage = owned_storage(i16_bytes(&[1, 2, 3, 4]));
         let ch = Channel::new(
             layout(&storage, usize::MAX - 1, 0, 1, 4, FileKind::I16),
@@ -1063,20 +1100,16 @@ mod tests {
             1,
         );
         let mut buf = [9.0f32; 4];
-        ch.read_sweep_into(0, &mut buf).unwrap();
-        assert_eq!(buf, [0.0; 4]);
-        let it = ch.sweep_iter(0).unwrap();
-        assert_eq!(it.len(), 4);
-        assert_eq!(it.collect::<Vec<_>>(), vec![0.0; 4]);
-        assert_eq!(ch.raw_sweep(0).unwrap(), vec![0; 4]);
-        assert_eq!(
-            ch.raw_sweep_iter(0).unwrap().collect::<Vec<_>>(),
-            vec![0; 4]
-        );
+        assert!(io_kind(&ch.read_sweep_into(0, &mut buf)).is_some());
+        let items: Vec<_> = ch.sweep_iter(0).unwrap().collect();
+        assert_eq!(items.len(), 4);
+        assert!(items.iter().all(|r| io_kind(r).is_some()));
+        assert!(io_kind(&ch.raw_sweep(0)).is_some());
+        assert!(ch.raw_sweep_iter(0).unwrap().all(|r| io_kind(&r).is_some()));
     }
 
     #[test]
-    fn huge_channel_count_does_not_overflow_or_panic() {
+    fn huge_channel_count_is_an_error_not_an_overflow_or_panic() {
         let storage = owned_storage(i16_bytes(&[1, 2, 3, 4]));
         for (kind, index) in [(FileKind::I16, 1), (FileKind::F32, usize::MAX / 2 - 1)] {
             let ch = Channel::new(
@@ -1089,32 +1122,11 @@ mod tests {
             );
             for s in 0..2 {
                 let mut buf = [9.0f32; 2];
-                ch.read_sweep_into(s, &mut buf).unwrap();
-                assert_eq!(buf, [0.0; 2]);
-                let it = ch.sweep_iter(s).unwrap();
-                assert_eq!(it.len(), 2);
-                assert_eq!(it.collect::<Vec<_>>(), vec![0.0; 2]);
+                assert!(io_kind(&ch.read_sweep_into(s, &mut buf)).is_some());
+                let items: Vec<_> = ch.sweep_iter(s).unwrap().collect();
+                assert_eq!(items.len(), 2);
+                assert!(items.iter().all(|r| io_kind(r).is_some()));
             }
         }
-    }
-
-    // BUG (reported, not fixed): on a truncated/invalid range `sweep_iter`
-    // decodes the missing samples as raw 0 and then applies gain/offset, so it
-    // yields `offset` instead of 0.0, unlike `sweep`/`read_sweep_into`.
-    #[test]
-    fn truncated_i16_sweep_iter_is_zero_even_with_nonzero_offset() {
-        let mut bytes = i16_bytes(&[1, 2, 3, 4, 5, 6, 7, 8]);
-        bytes.pop();
-        let storage = owned_storage(bytes);
-        let ch = Channel::new(
-            layout(&storage, 0, 0, 1, 8, FileKind::I16),
-            None,
-            2.0,
-            1.0,
-            None,
-            2,
-        );
-        assert_eq!(ch.sweep(1).unwrap(), vec![0.0; 4]);
-        assert_eq!(ch.sweep_iter(1).unwrap().collect::<Vec<_>>(), vec![0.0; 4]);
     }
 }

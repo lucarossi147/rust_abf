@@ -805,8 +805,29 @@ mod tests {
         assert_all_channels_match(&abf);
     }
 
+    fn is_eof<T>(r: &Result<T, AbfError>) -> bool {
+        matches!(r, Err(AbfError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof)
+    }
+
+    /// Every all-channel read of the truncated sweep 1 is an error; sweep 0
+    /// still reads.
+    fn assert_sweep_1_is_eof(abf: &Abf, frames: usize) {
+        assert_eq!(
+            abf.sweep_all_channels(0).unwrap(),
+            abf.channels()
+                .map(|c| c.sweep(0).unwrap())
+                .collect::<Vec<_>>()
+        );
+        assert!(is_eof(&abf.sweep_all_channels(1)));
+        let mut bufs = vec![vec![9.0f32; frames]; abf.channel_count()];
+        assert!(is_eof(&abf.read_sweep_all_channels_into(1, &mut bufs)));
+        assert!(is_eof(
+            &abf.read_samples_all_channels_into(frames, &mut bufs)
+        ));
+    }
+
     #[test]
-    fn all_channels_single_pass_truncated_yields_zeros() {
+    fn all_channels_single_pass_truncated_is_an_error() {
         let frames = decode::BLOCK_FRAMES * 11 + 123;
         // Sweep 0 is complete; sweep 1 is cut off a few frames short.
         let channels = shared_channels(
@@ -818,27 +839,25 @@ mod tests {
         );
         let abf = abf_with_sweeps(channels, 2);
         assert!(abf.uses_single_pass());
-        assert_all_channels_match(&abf);
-        let last = abf.sweep_all_channels(1).unwrap();
-        assert!(last
-            .iter()
-            .all(|c| c.len() == frames && c.iter().all(|&v| v == 0.0)));
-        let first = abf.sweep_all_channels(0).unwrap();
-        assert!(first.iter().any(|c| c.iter().any(|&v| v != 0.0)));
-
-        let mut bufs = vec![vec![9.0f32; frames]; 3];
-        abf.read_sweep_all_channels_into(1, &mut bufs).unwrap();
-        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
-
-        // A single-pass window over the truncated tail reads as silence too.
-        let mut bufs = vec![vec![9.0f32; frames]; 3];
-        abf.read_samples_all_channels_into(frames, &mut bufs)
-            .unwrap();
-        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
+        assert_sweep_1_is_eof(&abf, frames);
     }
 
     #[test]
-    fn all_channels_single_pass_f32_truncated_yields_zeros() {
+    fn all_channels_per_channel_path_truncated_is_an_error() {
+        let channels = shared_channels(
+            channel::FileKind::I16,
+            &[(0.5, 2.0), (1.0, -1.0)],
+            40,
+            35,
+            2,
+        );
+        let abf = abf_with_sweeps(channels, 2);
+        assert!(!abf.uses_single_pass());
+        assert_sweep_1_is_eof(&abf, 20);
+    }
+
+    #[test]
+    fn all_channels_single_pass_f32_truncated_is_an_error() {
         let frames = decode::BLOCK_FRAMES * 8 + 77;
         let channels = shared_channels(
             channel::FileKind::F32,
@@ -849,13 +868,9 @@ mod tests {
         );
         let abf = abf_with_sweeps(channels, 1);
         assert!(abf.uses_single_pass());
-        let all = abf.sweep_all_channels(0).unwrap();
-        assert!(all
-            .iter()
-            .all(|c| c.len() == frames && c.iter().all(|&v| v == 0.0)));
+        assert!(is_eof(&abf.sweep_all_channels(0)));
         let mut bufs = vec![vec![9.0f32; frames]; 2];
-        abf.read_sweep_all_channels_into(0, &mut bufs).unwrap();
-        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
+        assert!(is_eof(&abf.read_sweep_all_channels_into(0, &mut bufs)));
     }
 
     #[test]
