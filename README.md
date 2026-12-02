@@ -147,6 +147,27 @@ cache-blocked pass instead of once per channel; otherwise each channel is read s
 The choice is automatic and the results are bit-identical. [`Abf::sweep_all_channels`] is the
 allocating equivalent and returns `Option<Vec<Vec<f32>>>`.
 
+## Reading a window
+
+A gap-free recording is a single sweep, so reading it by sweep means holding all of it in
+memory. [`Channel::read_samples_into`] and [`Abf::read_samples_all_channels_into`] read
+any range of samples instead, counted across sweeps laid end to end, so memory use depends
+on the window, not the file. A window may cross sweep boundaries:
+
+```rust
+use rust_abf::Abf;
+use std::path::Path;
+
+let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
+let rate = abf.sampling_rate() as usize;
+let mut windows = vec![vec![0.0f32; rate]; abf.channel_count()]; // 1 s per channel
+let total = abf.channel(0).unwrap().sweep_len() * abf.sweep_count();
+for start in (0..=total - rate).step_by(rate) {
+    abf.read_samples_all_channels_into(start, &mut windows).unwrap();
+    // `windows[c]` now holds channel `c`'s samples `start..start + rate`.
+}
+```
+
 ## Optional parallel decoding
 
 ```toml

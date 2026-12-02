@@ -258,7 +258,7 @@ impl Channel {
     }
 
     /// Decodes samples `first..first + out.len()` in physical units.
-    fn decode_scaled(&self, first: usize, out: &mut [f32], allow_par: bool) {
+    pub(crate) fn decode_scaled(&self, first: usize, out: &mut [f32], allow_par: bool) {
         let (gain, offset) = (self.gain, self.offset);
         match self.file_kind {
             FileKind::I16 => self.decode_into(first, out, allow_par, move |c| {
@@ -368,6 +368,55 @@ impl Channel {
         }
         self.decode_sweep_unchecked(sweep, out, false);
         Ok(())
+    }
+
+    /// Decodes samples `start..start + out.len()` in physical units into
+    /// `out`, without allocating.
+    ///
+    /// `start` counts samples across the whole recording, sweeps laid end to
+    /// end, so the valid range is `0..sweep_len() * sweep_count`; a window
+    /// may cross sweep boundaries. For a gap-free file (one sweep) this reads
+    /// a time window without touching the rest of the file. Scaling is as in
+    /// [`Channel::read_sweep_into`], and data that cannot be read decodes as
+    /// zeros, as for sweeps.
+    ///
+    /// # Errors
+    ///
+    /// [`AbfError::SampleOutOfRange`], without modifying `out`, if
+    /// `start + out.len()` overflows or is past the last sample. A
+    /// zero-length window at the very end is `Ok`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rust_abf::Abf;
+    /// use std::path::Path;
+    ///
+    /// let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
+    /// let channel = abf.channel(0).unwrap();
+    /// // Read 2.0 s .. 2.1 s.
+    /// let rate = abf.sampling_rate() as usize;
+    /// let mut window = vec![0.0f32; rate / 10];
+    /// channel.read_samples_into(2 * rate, &mut window).unwrap();
+    /// ```
+    pub fn read_samples_into(&self, start: usize, out: &mut [f32]) -> Result<(), AbfError> {
+        self.check_window(start, out.len())?;
+        self.decode_scaled(start, out, false);
+        Ok(())
+    }
+
+    /// `Err(SampleOutOfRange)` unless `start..start + len` is within this
+    /// channel's samples.
+    pub(crate) fn check_window(&self, start: usize, len: usize) -> Result<(), AbfError> {
+        let sample_count = self.sweep_len.saturating_mul(self.sweeps_count);
+        match start.checked_add(len) {
+            Some(end) if end <= sample_count => Ok(()),
+            _ => Err(AbfError::SampleOutOfRange {
+                start,
+                len,
+                sample_count,
+            }),
+        }
     }
 
     /// Returns a lazy, scaled iterator over a sweep's samples in physical

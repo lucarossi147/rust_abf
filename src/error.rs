@@ -52,10 +52,11 @@ pub enum AbfError {
         /// The channel's actual sweep count.
         sweeps_count: usize,
     },
-    /// `Channel::read_sweep_into`'s output buffer length didn't match the
-    /// channel's sweep length.
+    /// An output buffer has the wrong length: not the channel's sweep length
+    /// for a sweep read, or not the first buffer's length for
+    /// `Abf::read_samples_all_channels_into`.
     BufferLengthMismatch {
-        /// The channel's sweep length, i.e. the buffer length that was expected.
+        /// The buffer length that was expected.
         expected: usize,
         /// The output buffer's actual length.
         actual: usize,
@@ -74,6 +75,16 @@ pub enum AbfError {
         channel: usize,
         /// The file's channel count.
         channel_count: usize,
+    },
+    /// A window `start..start + len` does not fit in a channel's samples
+    /// (its sweeps laid end to end), or `start + len` overflows.
+    SampleOutOfRange {
+        /// First sample of the requested window.
+        start: usize,
+        /// Length of the requested window.
+        len: usize,
+        /// The channel's total number of samples.
+        sample_count: usize,
     },
 }
 
@@ -104,7 +115,7 @@ impl fmt::Display for AbfError {
             ),
             AbfError::BufferLengthMismatch { expected, actual } => write!(
                 f,
-                "output buffer length {actual} does not match sweep length {expected}"
+                "output buffer length {actual} does not match expected length {expected}"
             ),
             AbfError::ChannelCountMismatch { expected, actual } => write!(
                 f,
@@ -116,6 +127,14 @@ impl fmt::Display for AbfError {
             } => write!(
                 f,
                 "channel index {channel} out of range: file has {channel_count} channel(s)"
+            ),
+            AbfError::SampleOutOfRange {
+                start,
+                len,
+                sample_count,
+            } => write!(
+                f,
+                "samples {start}..{start}+{len} out of range: channel has {sample_count} sample(s)"
             ),
         }
     }
@@ -189,7 +208,7 @@ mod tests {
                 actual: 4
             }
             .to_string(),
-            "output buffer length 4 does not match sweep length 10"
+            "output buffer length 4 does not match expected length 10"
         );
         assert_eq!(
             AbfError::ChannelCountMismatch {
@@ -206,6 +225,15 @@ mod tests {
             }
             .to_string(),
             "channel index 4 out of range: file has 2 channel(s)"
+        );
+        assert_eq!(
+            AbfError::SampleOutOfRange {
+                start: 10,
+                len: 5,
+                sample_count: 12
+            }
+            .to_string(),
+            "samples 10..10+5 out of range: channel has 12 sample(s)"
         );
     }
 

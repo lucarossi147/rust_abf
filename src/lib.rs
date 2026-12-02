@@ -332,6 +332,72 @@ impl Abf {
         Ok(())
     }
 
+    /// Decodes samples `start..start + len` of every channel into `outs`
+    /// (one buffer per channel, in channel order, all `len` long), without
+    /// allocating.
+    ///
+    /// This is [`Channel::read_samples_into`] for every channel at once:
+    /// `start` counts samples across sweeps laid end to end, and windows
+    /// large enough use the same single-pass strategy as
+    /// [`Abf::read_sweep_all_channels_into`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` without modifying `outs` if:
+    /// - [`AbfError::ChannelCountMismatch`]: `outs.len()` is not
+    ///   [`Abf::channel_count`].
+    /// - [`AbfError::BufferLengthMismatch`]: the buffers are not all the
+    ///   same length.
+    /// - [`AbfError::SampleOutOfRange`]: the window does not fit in some
+    ///   channel's samples.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rust_abf::Abf;
+    /// use std::path::Path;
+    ///
+    /// let abf = Abf::from_file(Path::new("tests/test_abf/18425108.abf")).unwrap();
+    /// // Read 2.0 s .. 2.1 s of every channel.
+    /// let rate = abf.sampling_rate() as usize;
+    /// let mut windows = vec![vec![0.0f32; rate / 10]; abf.channel_count()];
+    /// abf.read_samples_all_channels_into(2 * rate, &mut windows).unwrap();
+    /// ```
+    pub fn read_samples_all_channels_into<B: AsMut<[f32]>>(
+        &self,
+        start: usize,
+        outs: &mut [B],
+    ) -> Result<(), AbfError> {
+        if outs.len() != self.channels.len() {
+            return Err(AbfError::ChannelCountMismatch {
+                expected: self.channels.len(),
+                actual: outs.len(),
+            });
+        }
+        let len = outs.first_mut().map_or(0, |out| out.as_mut().len());
+        for out in outs.iter_mut() {
+            let actual = out.as_mut().len();
+            if actual != len {
+                return Err(AbfError::BufferLengthMismatch {
+                    expected: len,
+                    actual,
+                });
+            }
+        }
+        for channel in &self.channels {
+            channel.check_window(start, len)?;
+        }
+        if !self.uses_single_pass_for(len) {
+            for (channel, out) in self.channels.iter().zip(outs.iter_mut()) {
+                channel.decode_scaled(start, out.as_mut(), false);
+            }
+        } else if self.decode_frames(start, len, outs).is_err() {
+            // Unreadable or corrupt data: silence, as per channel.
+            outs.iter_mut().for_each(|out| out.as_mut().fill(0.0));
+        }
+        Ok(())
+    }
+
     /// The single-pass multi-channel decoder is only used when one sweep's
     /// interleaved data (all channels) is at least this many bytes. Below
     /// it, the data already fits in the CPU's L2 cache, so reading it once
@@ -343,6 +409,14 @@ impl Abf {
     /// [`Abf::sweep_all_channels`] will use the single-pass strategy for
     /// this file.
     fn uses_single_pass(&self) -> bool {
+        self.channels
+            .first()
+            .map_or(false, |c| self.uses_single_pass_for(c.sweep_len()))
+    }
+
+    /// Whether a read of `frames` frames of every channel uses the
+    /// single-pass strategy.
+    fn uses_single_pass_for(&self, frames: usize) -> bool {
         let Some(first) = self.channels.first() else {
             return false;
         };
@@ -351,7 +425,7 @@ impl Abf {
                 .channels
                 .iter()
                 .all(|c| c.sweep_len() == first.sweep_len())
-            && first.sweep_len().saturating_mul(first.stride()) >= Self::SINGLE_PASS_MIN_BYTES
+            && frames.saturating_mul(first.stride()) >= Self::SINGLE_PASS_MIN_BYTES
     }
 
     /// Per-channel decode parameters for the single-pass decoder.
@@ -754,6 +828,12 @@ mod tests {
 
         let mut bufs = vec![vec![9.0f32; frames]; 3];
         abf.read_sweep_all_channels_into(1, &mut bufs).unwrap();
+        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
+
+        // A single-pass window over the truncated tail reads as silence too.
+        let mut bufs = vec![vec![9.0f32; frames]; 3];
+        abf.read_samples_all_channels_into(frames, &mut bufs)
+            .unwrap();
         assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
     }
 
