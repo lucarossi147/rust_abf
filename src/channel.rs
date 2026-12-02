@@ -522,7 +522,10 @@ struct ChunkedIter<'a, T> {
     end: usize,
     buf: Vec<T>,
     pos: usize,
-    failed: Option<io::ErrorKind>,
+    /// Kind of the error the last failed block hit, and how many of its
+    /// items are still to be yielded as `Err`.
+    failed: io::ErrorKind,
+    failed_left: usize,
     fill: Fill<T>,
 }
 
@@ -536,38 +539,54 @@ impl<'a, T: Copy + Default> ChunkedIter<'a, T> {
             end: first.saturating_add(len),
             buf: Vec::with_capacity(ITER_CHUNK.min(len)),
             pos: 0,
-            failed: None,
+            failed: io::ErrorKind::Other,
+            failed_left: 0,
             fill,
         }
+    }
+
+    /// Yields the next `Err` of a failed block, or refills `buf` with the
+    /// next block and yields its first item.
+    #[cold]
+    fn next_slow(&mut self) -> Option<Result<T, AbfError>> {
+        if self.failed_left == 0 {
+            let n = ITER_CHUNK.min(self.end - self.next);
+            if n == 0 {
+                return None;
+            }
+            self.buf.resize(n, T::default());
+            self.pos = 0;
+            if let Err(e) = (self.fill)(self.channel, self.next, &mut self.buf) {
+                self.buf.clear();
+                self.failed = e.kind();
+                self.failed_left = n;
+            }
+            self.next += n;
+        }
+        if self.failed_left > 0 {
+            self.failed_left -= 1;
+            return Some(Err(AbfError::Io(self.failed.into())));
+        }
+        let item = self.buf.get(self.pos).copied();
+        self.pos += 1;
+        item.map(Ok)
     }
 }
 
 impl<T: Copy + Default> Iterator for ChunkedIter<'_, T> {
     type Item = Result<T, AbfError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.pos == self.buf.len() {
-            let n = ITER_CHUNK.min(self.end - self.next);
-            if n == 0 {
-                return None;
-            }
-            self.buf.resize(n, T::default());
-            self.failed = (self.fill)(self.channel, self.next, &mut self.buf)
-                .err()
-                .map(|e| e.kind());
-            self.next += n;
-            self.pos = 0;
+        if let Some(&x) = self.buf.get(self.pos) {
+            self.pos += 1;
+            return Some(Ok(x));
         }
-        let item = self.buf.get(self.pos).copied();
-        self.pos += 1;
-        match self.failed {
-            Some(kind) => Some(Err(AbfError::Io(kind.into()))),
-            None => item.map(Ok),
-        }
+        self.next_slow()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.buf.len() - self.pos + (self.end - self.next);
+        let left = self.buf.len() - self.pos + self.failed_left + (self.end - self.next);
         (left, Some(left))
     }
 }
