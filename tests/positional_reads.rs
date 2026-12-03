@@ -2,7 +2,8 @@
 //! reads instead of a memory map.
 #![forbid(unsafe_code)]
 
-use rust_abf::Abf;
+use rust_abf::{Abf, AbfError};
+use std::io::ErrorKind;
 use std::path::Path;
 
 const FIXTURES: [&str; 2] = [
@@ -32,11 +33,17 @@ fn from_file_reads_exactly_what_from_bytes_reads() {
                 let mut out = vec![0.0; a.sweep_len()];
                 a.read_sweep_into(sweep, &mut out).unwrap();
                 assert_eq!(bits(&out), expected);
-                let iter: Vec<f32> = a.sweep_iter(sweep).unwrap().collect();
+                let iter: Vec<f32> = a
+                    .sweep_iter(sweep)
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
                 assert_eq!(bits(&iter), expected);
                 assert_eq!(a.raw_sweep(sweep).ok(), b.raw_sweep(sweep).ok());
-                let raw_iter: Option<Vec<i16>> =
-                    a.raw_sweep_iter(sweep).ok().map(Iterator::collect);
+                let raw_iter: Option<Vec<i16>> = a
+                    .raw_sweep_iter(sweep)
+                    .ok()
+                    .map(|it| it.collect::<Result<_, _>>().unwrap());
                 assert_eq!(raw_iter, b.raw_sweep(sweep).ok());
             }
         }
@@ -64,29 +71,37 @@ fn from_file_reads_exactly_what_from_bytes_reads() {
 }
 
 /// Shrinking the file after it was opened must not panic (with a memory map
-/// this is a SIGBUS on Linux and a sharing violation on Windows). Until [26]
-/// turns it into an error, samples that can no longer be read come back as
-/// zeros.
+/// this is a SIGBUS on Linux and a sharing violation on Windows), and since
+/// [26] samples that can no longer be read are an `Err`, never zeros.
 #[test]
-fn a_file_truncated_after_open_reads_zeros_without_panicking() {
+fn a_file_truncated_after_open_is_an_error_without_panicking() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shrinks.abf");
     std::fs::copy(FIXTURES[1], &path).unwrap();
     let abf = Abf::from_file(&path).unwrap();
     let channel = abf.channel(0).unwrap();
     let last = abf.sweep_count() - 1;
-    assert!(channel.sweep(last).unwrap().iter().any(|&v| v != 0.0));
+    assert!(channel.sweep(last).is_ok());
 
     let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(4096).unwrap();
     drop(file);
 
-    assert!(channel.sweep(last).unwrap().iter().all(|&v| v == 0.0));
-    assert!(channel.sweep_iter(last).unwrap().all(|v| v == 0.0));
-    assert!(channel.raw_sweep(last).unwrap().iter().all(|&v| v == 0));
+    let is_eof = |e: AbfError| matches!(e, AbfError::Io(e) if e.kind() == ErrorKind::UnexpectedEof);
+    assert!(is_eof(channel.sweep(last).unwrap_err()));
+    assert!(is_eof(channel.raw_sweep(last).unwrap_err()));
+    let mut items = channel.sweep_iter(last).unwrap();
+    assert_eq!(items.len(), channel.sweep_len());
+    assert!(items.all(|r| is_eof(r.unwrap_err())));
+    let mut window = vec![1.0; 100];
+    assert!(is_eof(
+        channel.read_samples_into(0, &mut window).unwrap_err()
+    ));
     let mut outs: Vec<Vec<f32>> = abf.channels().map(|c| vec![1.0; c.sweep_len()]).collect();
-    abf.read_sweep_all_channels_into(last, &mut outs).unwrap();
-    assert!(outs.iter().flatten().all(|&v| v == 0.0));
+    assert!(is_eof(
+        abf.read_sweep_all_channels_into(last, &mut outs)
+            .unwrap_err()
+    ));
 }
 
 #[test]

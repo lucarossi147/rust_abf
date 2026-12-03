@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Breaking:** samples that cannot be read (e.g. the file was truncated after opening) are
+  now an `Err(AbfError::Io(_))` instead of zeros (issue [26]). Every sample read returns
+  it; `read_*_into` may leave the buffer partly written. `Channel::sweep_iter` /
+  `raw_sweep_iter` now yield `Result<f32, AbfError>` / `Result<i16, AbfError>` and keep
+  their exact length: each sample of an unreadable block is an `Err`. Collect with
+  `.collect::<Result<Vec<_>, _>>()`.
 - Window reads (issue [27]): `Channel::read_samples_into(start, out)` and
   `Abf::read_samples_all_channels_into(start, outs)` decode any sample range, counted
   across sweeps, into caller-supplied buffers without allocating, so a long gap-free

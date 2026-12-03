@@ -120,8 +120,8 @@ impl Abf {
     /// The file stays open while the returned `Abf` (or any `Channel`
     /// obtained from it) is alive. Modifying or truncating it in the
     /// meantime is never undefined behavior, but reads may then return
-    /// inconsistent data; samples that can no longer be read come back as
-    /// zeros.
+    /// inconsistent data, or [`AbfError::Io`] for samples that can no longer
+    /// be read.
     ///
     /// # Examples
     ///
@@ -200,6 +200,8 @@ impl Abf {
     ///
     /// - [`AbfError::ChannelOutOfRange`]: `channel` is not a valid channel index.
     /// - [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    /// - [`AbfError::Io`]: the samples could not be read (e.g. the file was
+    ///   truncated after opening).
     pub fn sweep(&self, channel: usize, sweep: usize) -> Result<Vec<f32>, AbfError> {
         self.channels
             .get(channel)
@@ -234,7 +236,9 @@ impl Abf {
     ///
     /// # Errors
     ///
-    /// [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    /// - [`AbfError::SweepOutOfRange`]: `sweep` is not a valid sweep index.
+    /// - [`AbfError::Io`]: the samples could not be read (e.g. the file was
+    ///   truncated after opening).
     pub fn sweep_all_channels(&self, sweep: usize) -> Result<Vec<Vec<f32>>, AbfError> {
         if sweep >= self.sweeps_count {
             return Err(AbfError::SweepOutOfRange {
@@ -247,7 +251,7 @@ impl Abf {
             .iter()
             .map(|c| vec![0.0f32; c.sweep_len()])
             .collect();
-        self.decode_all_channels_par(sweep, &mut outs);
+        self.decode_all_channels_par(sweep, &mut outs)?;
         Ok(outs)
     }
 
@@ -285,6 +289,9 @@ impl Abf {
     ///   [`Abf::channel_count`].
     /// - [`AbfError::BufferLengthMismatch`]: some `outs[c]`'s length is not
     ///   channel `c`'s [`Channel::sweep_len`].
+    ///
+    /// [`AbfError::Io`] if the samples could not be read (e.g. the file was
+    /// truncated after opening); `outs` may then be partly written.
     ///
     /// # Examples
     ///
@@ -328,7 +335,7 @@ impl Abf {
                 });
             }
         }
-        self.decode_all_channels_seq(sweep, outs);
+        self.decode_all_channels_seq(sweep, outs)?;
         Ok(())
     }
 
@@ -350,6 +357,9 @@ impl Abf {
     ///   same length.
     /// - [`AbfError::SampleOutOfRange`]: the window does not fit in some
     ///   channel's samples.
+    ///
+    /// [`AbfError::Io`] if the samples could not be read (e.g. the file was
+    /// truncated after opening); `outs` may then be partly written.
     ///
     /// # Examples
     ///
@@ -387,13 +397,12 @@ impl Abf {
         for channel in &self.channels {
             channel.check_window(start, len)?;
         }
-        if !self.uses_single_pass_for(len) {
+        if self.uses_single_pass_for(len) {
+            self.decode_frames(start, len, outs)?;
+        } else {
             for (channel, out) in self.channels.iter().zip(outs.iter_mut()) {
-                channel.decode_scaled(start, out.as_mut(), false);
+                channel.decode_scaled(start, out.as_mut(), false)?;
             }
-        } else if self.decode_frames(start, len, outs).is_err() {
-            // Unreadable or corrupt data: silence, as per channel.
-            outs.iter_mut().for_each(|out| out.as_mut().fill(0.0));
         }
         Ok(())
     }
@@ -441,24 +450,22 @@ impl Abf {
 
     /// Decodes `sweep` of every channel into already-validated `outs` on the
     /// calling thread, without allocating.
-    fn decode_all_channels_seq<B: AsMut<[f32]>>(&self, sweep: usize, outs: &mut [B]) {
+    fn decode_all_channels_seq<B: AsMut<[f32]>>(
+        &self,
+        sweep: usize,
+        outs: &mut [B],
+    ) -> std::io::Result<()> {
         if !self.uses_single_pass() {
             for (channel, out) in self.channels.iter().zip(outs.iter_mut()) {
-                channel.decode_sweep_unchecked(sweep, out.as_mut(), false);
+                channel.decode_sweep_unchecked(sweep, out.as_mut(), false)?;
             }
-            return;
+            return Ok(());
         }
         let Some(first) = self.channels.first() else {
-            return;
+            return Ok(());
         };
         let frames = first.sweep_len();
-        if self
-            .decode_frames(frames.saturating_mul(sweep), frames, outs)
-            .is_err()
-        {
-            // Unreadable or corrupt data: silence, as per channel.
-            outs.iter_mut().for_each(|out| out.as_mut().fill(0.0));
-        }
+        self.decode_frames(frames.saturating_mul(sweep), frames, outs)
     }
 
     /// Single-pass decode of frames `first..first + count` (counted across
@@ -484,23 +491,21 @@ impl Abf {
     /// threads when the `parallel` feature is enabled: over channels on the
     /// per-channel path, over large frame ranges on the single-pass path.
     /// May allocate; only used by [`Abf::sweep_all_channels`].
-    fn decode_all_channels_par(&self, sweep: usize, outs: &mut [Vec<f32>]) {
+    fn decode_all_channels_par(&self, sweep: usize, outs: &mut [Vec<f32>]) -> std::io::Result<()> {
         if !self.uses_single_pass() {
             let mut jobs: Vec<(&Channel, &mut Vec<f32>)> =
                 self.channels.iter().zip(outs.iter_mut()).collect();
-            parallel::for_each_maybe_par(&mut jobs, |(channel, out)| {
-                channel.decode_sweep_unchecked(sweep, out, true);
+            return parallel::try_for_each_maybe_par(&mut jobs, |(channel, out)| {
+                channel.decode_sweep_unchecked(sweep, out, true)
             });
-            return;
         }
         let Some(first) = self.channels.first() else {
-            return;
+            return Ok(());
         };
         let frames = first.sweep_len();
         let range = parallel::frame_range_len(frames);
         if range >= frames {
-            self.decode_all_channels_seq(sweep, outs);
-            return;
+            return self.decode_all_channels_seq(sweep, outs);
         }
         let sweep_first = frames.saturating_mul(sweep);
         // tasks[k].1[c] = frames [k*range, (k+1)*range) of channel c
@@ -513,13 +518,11 @@ impl Abf {
                 task.1.push(piece);
             }
         }
-        parallel::for_each_maybe_par(&mut tasks, |(k, pieces)| {
+        parallel::try_for_each_maybe_par(&mut tasks, |(k, pieces)| {
             let count = pieces.first().map_or(0, |p| p.len());
             let first = sweep_first.saturating_add(k.saturating_mul(range));
-            if self.decode_frames(first, count, pieces).is_err() {
-                pieces.iter_mut().for_each(|p| p.fill(0.0));
-            }
-        });
+            self.decode_frames(first, count, pieces)
+        })
     }
 
     /// Which ABF format version this file was parsed as.
@@ -805,8 +808,29 @@ mod tests {
         assert_all_channels_match(&abf);
     }
 
+    fn is_eof<T>(r: &Result<T, AbfError>) -> bool {
+        matches!(r, Err(AbfError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof)
+    }
+
+    /// Every all-channel read of the truncated sweep 1 is an error; sweep 0
+    /// still reads.
+    fn assert_sweep_1_is_eof(abf: &Abf, frames: usize) {
+        assert_eq!(
+            abf.sweep_all_channels(0).unwrap(),
+            abf.channels()
+                .map(|c| c.sweep(0).unwrap())
+                .collect::<Vec<_>>()
+        );
+        assert!(is_eof(&abf.sweep_all_channels(1)));
+        let mut bufs = vec![vec![9.0f32; frames]; abf.channel_count()];
+        assert!(is_eof(&abf.read_sweep_all_channels_into(1, &mut bufs)));
+        assert!(is_eof(
+            &abf.read_samples_all_channels_into(frames, &mut bufs)
+        ));
+    }
+
     #[test]
-    fn all_channels_single_pass_truncated_yields_zeros() {
+    fn all_channels_single_pass_truncated_is_an_error() {
         let frames = decode::BLOCK_FRAMES * 11 + 123;
         // Sweep 0 is complete; sweep 1 is cut off a few frames short.
         let channels = shared_channels(
@@ -818,27 +842,25 @@ mod tests {
         );
         let abf = abf_with_sweeps(channels, 2);
         assert!(abf.uses_single_pass());
-        assert_all_channels_match(&abf);
-        let last = abf.sweep_all_channels(1).unwrap();
-        assert!(last
-            .iter()
-            .all(|c| c.len() == frames && c.iter().all(|&v| v == 0.0)));
-        let first = abf.sweep_all_channels(0).unwrap();
-        assert!(first.iter().any(|c| c.iter().any(|&v| v != 0.0)));
-
-        let mut bufs = vec![vec![9.0f32; frames]; 3];
-        abf.read_sweep_all_channels_into(1, &mut bufs).unwrap();
-        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
-
-        // A single-pass window over the truncated tail reads as silence too.
-        let mut bufs = vec![vec![9.0f32; frames]; 3];
-        abf.read_samples_all_channels_into(frames, &mut bufs)
-            .unwrap();
-        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
+        assert_sweep_1_is_eof(&abf, frames);
     }
 
     #[test]
-    fn all_channels_single_pass_f32_truncated_yields_zeros() {
+    fn all_channels_per_channel_path_truncated_is_an_error() {
+        let channels = shared_channels(
+            channel::FileKind::I16,
+            &[(0.5, 2.0), (1.0, -1.0)],
+            40,
+            35,
+            2,
+        );
+        let abf = abf_with_sweeps(channels, 2);
+        assert!(!abf.uses_single_pass());
+        assert_sweep_1_is_eof(&abf, 20);
+    }
+
+    #[test]
+    fn all_channels_single_pass_f32_truncated_is_an_error() {
         let frames = decode::BLOCK_FRAMES * 8 + 77;
         let channels = shared_channels(
             channel::FileKind::F32,
@@ -849,13 +871,9 @@ mod tests {
         );
         let abf = abf_with_sweeps(channels, 1);
         assert!(abf.uses_single_pass());
-        let all = abf.sweep_all_channels(0).unwrap();
-        assert!(all
-            .iter()
-            .all(|c| c.len() == frames && c.iter().all(|&v| v == 0.0)));
+        assert!(is_eof(&abf.sweep_all_channels(0)));
         let mut bufs = vec![vec![9.0f32; frames]; 2];
-        abf.read_sweep_all_channels_into(0, &mut bufs).unwrap();
-        assert!(bufs.iter().all(|b| b.iter().all(|&v| v == 0.0)));
+        assert!(is_eof(&abf.read_sweep_all_channels_into(0, &mut bufs)));
     }
 
     #[test]

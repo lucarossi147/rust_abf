@@ -100,7 +100,7 @@ even when every sample of a multi-GB recording is read. This also means:
 
 - The file stays open for as long as the `Abf` (or any `Channel` obtained from it) is
   alive. Modifying or truncating it in the meantime is safe but gives inconsistent data;
-  samples that can no longer be read come back as zeros.
+  reading samples that are no longer there returns `Err(AbfError::Io(_))`, never zeros.
 - For small files read many times, `Abf::from_bytes(std::fs::read(path)?)` keeps the whole
   file in memory and decodes straight from it, without a system call per read.
 - [`Channel::sweep`] and [`Channel::raw_sweep`] allocate a fresh `Vec` per call;
