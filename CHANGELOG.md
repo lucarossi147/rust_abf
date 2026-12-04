@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Breaking:** `Abf::from_bytes` keeps the caller's buffer instead of copying it into an
+  `Arc<[u8]>`, so peak memory is the file size instead of twice it (issue [35]). It now
+  takes any `B: AsRef<[u8]> + Send + Sync + 'static` (`Vec<u8>`, `Box<[u8]>`,
+  `Arc<[u8]>`, `&'static [u8]`, ...); a borrowed slice that is not `'static` needs
+  `.to_vec()`.
 - **Breaking:** samples that cannot be read (e.g. the file was truncated after opening) are
   now an `Err(AbfError::Io(_))` instead of zeros (issue [26]). Every sample read returns
   it; `read_*_into` may leave the buffer partly written. `Channel::sweep_iter` /

@@ -1,7 +1,6 @@
 use crate::byte_reader::ByteReader;
 use std::fs::File;
 use std::io;
-use std::sync::Arc;
 
 /// Largest chunk [`Storage::for_each_chunk`] hands out: the size of the
 /// stack buffer file reads go through, so reading never allocates.
@@ -27,7 +26,8 @@ pub(crate) enum Storage {
         len: u64,
         header: Vec<(usize, Vec<u8>)>,
     },
-    Owned(Arc<[u8]>),
+    /// Bytes owned by the caller's container, kept as is (never copied).
+    Owned(Box<dyn AsRef<[u8]> + Send + Sync>),
 }
 
 impl Storage {
@@ -60,7 +60,7 @@ impl Storage {
     pub(crate) fn header(&self) -> ByteReader<'_> {
         match self {
             Storage::File { len, header, .. } => ByteReader::pieces(header, *len),
-            Storage::Owned(bytes) => ByteReader::new(bytes),
+            Storage::Owned(bytes) => ByteReader::new((**bytes).as_ref()),
         }
     }
 
@@ -80,7 +80,7 @@ impl Storage {
         let chunk_len = chunk_len.max(1);
         match self {
             Storage::Owned(bytes) => {
-                let bytes = bytes.get(start..end).ok_or_else(eof)?;
+                let bytes = (**bytes).as_ref().get(start..end).ok_or_else(eof)?;
                 bytes.chunks(chunk_len).for_each(f);
             }
             Storage::File { file, .. } => {
@@ -223,7 +223,7 @@ mod tests {
         file.write_all(data).unwrap();
         file.flush().unwrap();
         let on_disk = Storage::open(file.reopen().unwrap()).unwrap();
-        (file, [on_disk, Storage::Owned(Arc::from(data))])
+        (file, [on_disk, Storage::Owned(Box::new(data.to_vec()))])
     }
 
     fn chunks(
