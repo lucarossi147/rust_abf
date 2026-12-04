@@ -147,6 +147,11 @@ impl Abf {
     /// then decoded straight from memory. [`Abf::path`] returns an empty path on the
     /// result, since there is no file it was opened from.
     ///
+    /// `bytes` is kept as is, never copied: pass any owner of the bytes, such
+    /// as a `Vec<u8>`, `Box<[u8]>`, `Arc<[u8]>` or `&'static [u8]`. A
+    /// borrowed slice that is not `'static` must be copied first, e.g. with
+    /// `.to_vec()`.
+    ///
     /// # Errors
     ///
     /// Returns the same errors as [`Abf::from_file`], except
@@ -161,8 +166,11 @@ impl Abf {
     /// let abf = Abf::from_bytes(bytes).unwrap();
     /// assert_eq!(abf.channel_count(), 2);
     /// ```
-    pub fn from_bytes(bytes: impl Into<Arc<[u8]>>) -> Result<Abf, AbfError> {
-        let storage = Arc::new(Storage::Owned(bytes.into()));
+    pub fn from_bytes<B>(bytes: B) -> Result<Abf, AbfError>
+    where
+        B: AsRef<[u8]> + Send + Sync + 'static,
+    {
+        let storage = Arc::new(Storage::Owned(Box::new(bytes)));
         Abf::from_storage(storage, PathBuf::new())
     }
 
@@ -684,7 +692,7 @@ mod tests {
                 }
             }
         }
-        let storage = Arc::new(Storage::Owned(Arc::from(bytes)));
+        let storage = Arc::new(Storage::Owned(Box::new(bytes)));
         gains
             .iter()
             .enumerate()

@@ -46,6 +46,20 @@ fn opening_a_file_does_not_copy_sample_data_onto_the_heap() {
     }
 }
 
+/// Issue [35]: `Abf::from_bytes` keeps the caller's buffer instead of
+/// copying it, so parsing allocates as little as `from_file` does.
+#[test]
+fn from_bytes_does_not_copy_the_buffer() {
+    for fixture in FIXTURES {
+        let bytes = std::fs::read(fixture).unwrap();
+        let (_abf, peak_bytes) = peak_bytes_during(&ALLOCATOR, || Abf::from_bytes(bytes).unwrap());
+        assert!(
+            peak_bytes < MAX_OPEN_PEAK_BYTES,
+            "{fixture}: from_bytes peak bytes = {peak_bytes}, expected < {MAX_OPEN_PEAK_BYTES}"
+        );
+    }
+}
+
 /// Issue [8]: `Channel::read_sweep_into` decodes into a caller-supplied
 /// buffer, so reading every sweep of every channel with one reused buffer
 /// should not allocate at all after the buffer itself is allocated.

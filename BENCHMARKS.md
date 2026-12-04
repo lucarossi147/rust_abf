@@ -89,7 +89,8 @@ Peak resident memory (`storage_memory`), `from_file`:
 | any | `open` | 4.1–4.2 MB | 4.1 MB |
 
 `from_bytes` is unchanged by [21]: it peaks at about twice the file size (the `Vec` is
-copied into an `Arc<[u8]>`).
+copied into an `Arc<[u8]>`). Since [35] it keeps the caller's `Vec` without copying, so its
+peak is the file size itself.
 
 ## Machine
 

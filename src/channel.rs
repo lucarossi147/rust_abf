@@ -919,7 +919,7 @@ mod tests {
     // ---- multi-channel / runtime-stride / truncation / overflow ----
 
     fn owned_storage(bytes: Vec<u8>) -> Arc<Storage> {
-        Arc::new(Storage::Owned(Arc::from(bytes)))
+        Arc::new(Storage::Owned(Box::new(bytes)))
     }
 
     fn layout(
