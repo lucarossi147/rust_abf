@@ -119,11 +119,14 @@ fn from_bytes_matches_from_file_on_every_golden_fixture() {
 }
 
 #[test]
-fn from_bytes_accepts_a_vec_and_an_arc_slice() {
+fn from_bytes_accepts_any_owner_of_bytes() {
     let bytes = std::fs::read(FIXTURE).unwrap();
     Abf::from_bytes(bytes.clone()).unwrap();
+    Abf::from_bytes(bytes.clone().into_boxed_slice()).unwrap();
     let arc: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes.as_slice());
     Abf::from_bytes(arc).unwrap();
+    let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+    Abf::from_bytes(leaked).unwrap();
 }
 
 #[test]
